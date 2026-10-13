@@ -21,6 +21,7 @@ from .setups import make_setup
 from .signals import ladder_setup, swing_signal
 from .sim import BAR, advance
 from .state import State
+from .status import build_status, write_status
 
 Fetch = Callable[[str], pd.DataFrame]
 Reviewer = Callable[[dict], "dict | None"]
@@ -43,6 +44,7 @@ class Engine:
         self.risk, self.broker, self.reviewer = RiskManager(s), broker or NullBroker(), reviewer
         self.ledger = Ledger(s.ledger_path or os.getenv("CRYPTP_LEDGER", "paper_ledger.jsonl"), state.dir, s.costs)
         self.marks: dict[str, float] = {}
+        self.mode = "paper"
 
     # ---- helpers ----
     def _say(self, msg: str) -> None:
@@ -91,6 +93,7 @@ class Engine:
             self._say(f"HALT {halted}")
         self.st.save()
         self.ledger.write(self.st, self.marks)
+        write_status(self.st.dir / "status.json", build_status(self.st, self.marks, self.mode, self.s.symbols))
         return stats
 
     def _manage(self, coin: str, m15: pd.DataFrame, stats: dict) -> None:
