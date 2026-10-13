@@ -137,11 +137,11 @@ def test_http_routes_and_token():
 def test_orchestrator_context_shape():
     s = FundamentalsService(fetcher(), feeds={"T": "http://t/rss"}, clock=lambda: NOW)
     c = s.get_context("SOL/USDT:USDT", now=NOW)
-    assert set(c) >= {"as_of", "events", "news", "blackout", "blackout_reason", "degraded"}
-    assert c["blackout"] is True and "CPI m/m" in c["blackout_reason"] and c["degraded"] is False and c["resume_at"] == "2026-10-14T14:30:00Z"
+    assert set(c) == {"as_of", "events", "news", "blackout", "blackout_reason", "degraded"}
+    assert c["blackout"] is True and "CPI m/m" in c["blackout_reason"] and c["degraded"] is False and "no-trade until 2026-10-14T14:30:00Z" in c["blackout_reason"]
     e = next(x for x in c["events"] if x["name"] == "CPI m/m")
     assert e["impact"] == "high" and e["ts"] == "2026-10-14T12:30:00Z"
-    assert all(set(n) >= {"headline", "ts", "source", "sentiment", "symbols"} for n in c["news"])
+    assert all(set(n) == {"headline", "ts", "source", "sentiment", "symbols"} for n in c["news"])
     assert c["news"] == []                                          # the BTC and ETH headlines do not mention SOL
     btc = s.get_context("BTC", now=NOW)["news"]
     assert [n["sentiment"] for n in btc] == ["negative"] and btc[0]["symbols"] == ["BTC"]

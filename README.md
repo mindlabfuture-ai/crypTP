@@ -78,7 +78,7 @@ fail-closed). `no_trade` is true only for `BLOCK`; `resume_at`, `active_events`,
 are set under `fundamentals:` in `config.yaml`. It says when the market is likely to jump, not which way; the headline keyword filter is crude.
 The feed carries forecast and previous values but not the actual result.
 `get_context(symbol=None)` / `/api/fundamentals/context?symbol=SOL` / `fundamentals --context [SYMBOL]` returns the dict the orchestrator agent reads
-(`as_of, events[], news[], blackout, blackout_reason, degraded`, see docs/ORCHESTRATOR.md on the orchestrator branch). `blackout` is true only for `BLOCK`; `degraded` means
+(`as_of, events[], news[], blackout, blackout_reason, degraded`, exactly the shape in docs/ORCHESTRATOR.md; events also carry currency, forecast, previous, tag, major). `blackout` is true only for `BLOCK`; `degraded` means
 the calendar is missing or stale, and then `blackout` is false, so the orchestrator must fail closed itself.
 
 ## Dumb Money filter (optional)

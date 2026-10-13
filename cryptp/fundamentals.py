@@ -241,7 +241,7 @@ class FundamentalsService:
             return risk_from(self._events, self._news, now, data_ok=self._data_ok(), **self.risk_params)
 
     def get_context(self, symbol: str | None = None, now: datetime | None = None, hours_ahead: float = 48, news_max: int = 20) -> dict:
-        """The dict the orchestrator agent reads (docs/ORCHESTRATOR.md): {as_of, events, news, blackout, blackout_reason, degraded}.
+        """Exactly the news-context dict in docs/ORCHESTRATOR.md: {as_of, events, news, blackout, blackout_reason, degraded}; no other top-level keys.
         `symbol` ("SOL/USDT:USDT", "SOL") keeps headlines that mention that coin or no coin at all (market-wide). `blackout` is True only for BLOCK.
         `degraded` is True when the calendar is missing or stale (then `blackout` is False: the orchestrator must decide to fail closed).
         `sentiment` is a keyword stand-in: "negative" for a severe headline, else "neutral". It is not a sentiment model."""
@@ -255,10 +255,10 @@ class FundamentalsService:
                            previous=e["previous"], tag=e["tag"], major=e["major"])
                       for e in self._events if e["impact"] in ("High", "Medium") and now - timedelta(hours=2) <= e["ts"] <= now + timedelta(hours=hours_ahead)]
             news = [dict(headline=n["title"], ts=_iso(n["ts"]), source=n["source"], sentiment="negative" if n["severe"] else "neutral",
-                         symbols=n["coins"], severe=n["severe"], link=n["link"])
+                         symbols=n["coins"])
                     for n in self._news if timedelta(0) <= now - n["ts"] <= timedelta(hours=24) and (coin is None or not n["coins"] or coin in n["coins"])][:news_max]
-            return dict(as_of=_iso(now), events=events, news=news, blackout=r["no_trade"], blackout_reason=r["reason"] if r["no_trade"] else "",
-                        resume_at=r["resume_at"], status=r["status"], degraded=not ok or (bool(self._errors) and not self._news))
+            return dict(as_of=_iso(now), events=events, news=news, blackout=r["no_trade"], blackout_reason=(r["reason"] + f"; no-trade until {r['resume_at']}") if r["no_trade"] else "",
+                        degraded=not ok or (bool(self._errors) and not self._news))
 
     def get(self, now: datetime | None = None, force: bool = False, days: int = 7) -> dict:
         self.refresh(force)
