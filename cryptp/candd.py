@@ -250,15 +250,33 @@ def evaluate(m15: pd.DataFrame, h4: pd.DataFrame, coin: str) -> dict:
 _URL = "https://contract.mexc.com/api/v1/contract/kline/{coin}_USDT?interval={iv}&start={s}&end={e}"
 
 
-def _get_json(url: str, tries: int = 3):
-    """GET + parse with a short retry: a 150-coin scan sees the occasional dropped connection."""
+_RATE_LOCK, _NEXT_OK, MIN_GAP = threading.Lock(), [0.0], 0.2      # one shared pace for every scan thread: about 5 requests a second
+
+
+def _throttle() -> None:
+    with _RATE_LOCK:
+        now = time.time()
+        wait = _NEXT_OK[0] - now
+        _NEXT_OK[0] = max(now, _NEXT_OK[0]) + MIN_GAP
+    if wait > 0:
+        time.sleep(wait)
+
+
+def _get_json(url: str, tries: int = 4):
+    """Paced GET + parse. Retries dropped connections and MEXC's 'too frequent' replies (a JSON body without `data`), then raises with MEXC's own message."""
+    last = None
     for attempt in range(tries):
+        _throttle()
         try:
-            return json.load(urllib.request.urlopen(url, timeout=30))
-        except Exception:
-            if attempt == tries - 1:
-                raise
-            time.sleep(0.5 * (attempt + 1))
+            j = json.load(urllib.request.urlopen(url, timeout=30))
+            if isinstance(j, dict) and j.get("data") is not None:
+                return j
+            last = RuntimeError(f"MEXC replied without data: code {j.get('code')}, {str(j.get('message', ''))[:80]}" if isinstance(j, dict) else "MEXC reply was not an object")
+        except Exception as e:
+            last = e
+        if attempt < tries - 1:
+            time.sleep(1.0 * (attempt + 1))
+    raise last
 
 
 def fetch_mexc(coin: str, interval: str, bars: int, now: float | None = None) -> pd.DataFrame:
@@ -283,7 +301,7 @@ NONCRYPTO = {"USOIL", "UKOIL", "BR", "COPPER", "SILVER", "GOLD", "XAU", "XAG", "
 
 def fetch_universe(top: int = 150, min_vol: float = 2_000_000, nocrypto=NONCRYPTO) -> list[str]:
     """Top `top` MEXC USDT perpetuals by 24h turnover (>= min_vol USDT), stock/commodity perps skipped. Same rule as the crossboard."""
-    tk = json.load(urllib.request.urlopen("https://contract.mexc.com/api/v1/contract/ticker", timeout=30))["data"]
+    tk = _get_json("https://contract.mexc.com/api/v1/contract/ticker")["data"]
     tk = [x for x in tk if str(x.get("symbol", "")).endswith("_USDT") and float(x.get("amount24") or 0) >= min_vol]
     coins = [(x["symbol"][:-5], float(x["amount24"])) for x in tk]
     coins = [(c, v) for c, v in coins if c and not c.endswith("STOCK") and c not in nocrypto]
@@ -297,21 +315,28 @@ class ScreenerDService:
     The first call waits for a full scan. After that a stale cache is served at once and refreshed in the background, so the page never
     blocks for the length of a 150-coin scan."""
 
-    def __init__(self, fetch15, fetch4h, symbols=None, cache_seconds: int = 120, workers: int = 6):
+    def __init__(self, fetch15, fetch4h, symbols=None, cache_seconds: int = 120, workers: int = 4):
         self.fetch15, self.fetch4h = fetch15, fetch4h
         self._symbols = symbols if callable(symbols) else list(symbols or SYMBOLS)
         self.cache_seconds, self.workers = cache_seconds, workers
         self._cache, self._at, self._lock, self._refreshing = None, 0.0, threading.Lock(), False
         self._first = threading.Lock()                        # only one caller runs the very first scan; the others wait for it
+        self.progress = (0, 0)                                # (coins evaluated, coins in the running scan)
 
     def _scan(self) -> dict:
         symbols = list(self._symbols() if callable(self._symbols) else self._symbols)
+
+        done = [0]
+        self.progress = (0, len(symbols))
 
         def one(coin: str) -> dict:
             try:
                 return evaluate(self.fetch15(coin), self.fetch4h(coin), coin)
             except Exception as e:                            # one bad symbol must not blank the page
                 return dict(coin=coin, state="ERROR", error=f"{type(e).__name__}: {str(e)[:120]}", bias=None, close=None)
+            finally:
+                done[0] += 1
+                self.progress = (done[0], len(symbols))
         with ThreadPoolExecutor(self.workers) as ex:
             rows = list(ex.map(one, symbols))
         return build_report(rows)
@@ -326,7 +351,8 @@ class ScreenerDService:
         finally:
             self._refreshing = False
 
-    def get(self) -> dict:
+    def get(self, block: bool = True):
+        """The report. With block=False and nothing cached yet, start the first scan in the background and return None."""
         with self._lock:
             cache, age = self._cache, time.time() - self._at
             if cache is not None and age < self.cache_seconds:
@@ -336,14 +362,23 @@ class ScreenerDService:
                     self._refreshing = True
                     threading.Thread(target=self._refresh, daemon=True).start()
                 return cache
-        with self._first:
-            with self._lock:
-                if self._cache is not None:                   # another caller finished the first scan while we waited
-                    return self._cache
-            rep = self._scan()                                # nothing to serve yet: wait for the first scan
-            with self._lock:
-                self._cache, self._at = rep, time.time()
-            return rep
+            if not block:
+                if not self._refreshing:
+                    self._refreshing = True
+                    threading.Thread(target=self._refresh, daemon=True).start()
+                return None
+            self._refreshing = True                           # the scan below counts as the running refresh
+        try:
+            with self._first:
+                with self._lock:
+                    if self._cache is not None:               # another caller finished the first scan while we waited
+                        return self._cache
+                rep = self._scan()                            # nothing to serve yet: wait for the first scan
+                with self._lock:
+                    self._cache, self._at = rep, time.time()
+                return rep
+        finally:
+            self._refreshing = False
 
 
 ACTIONABLE = {"OPEN", "LADDER", "ARMED", "SWEPT", "NEAR"}
@@ -398,6 +433,15 @@ main{max-width:1040px;margin:0 auto;padding:20px 16px 40px}h1{font-size:20px;mar
 dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:8px 0 0;font-size:13px}dt{color:var(--mute)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .limits{margin-top:24px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;font-size:13px;color:var(--mute)}h2{font-size:16px;margin:24px 0 8px}.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px;background:var(--card);border:1px solid var(--line);border-radius:12px}th,td{padding:6px 10px;text-align:left;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}th{color:var(--mute);font-weight:500}footer{margin-top:16px;color:var(--mute);font-size:12px}
 """
+
+
+def render_scanning(progress: tuple[int, int], nav: str = "") -> str:
+    done, total = progress
+    msg = f"Scanning the coins: {done} of {total} evaluated." if total else "Starting the first scan."
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<meta http-equiv="refresh" content="10"><title>Sweep Reversal Ladder Screener</title><style>{_CSS}</style></head><body><main>{nav}'
+            f'<h1>Sweep Reversal Ladder screener</h1><div class="sub">{html.escape(msg)} The first scan after a restart takes a couple of minutes; '
+            f'this page reloads itself every 10 seconds.</div></main></body></html>')
 
 
 def render_html(rep: dict, nav: str = "") -> str:

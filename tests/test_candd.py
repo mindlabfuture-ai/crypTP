@@ -231,3 +231,45 @@ def test_fetch_retries_a_dropped_connection(monkeypatch):
     monkeypatch.setattr(candd.urllib.request, "urlopen", flaky)
     monkeypatch.setattr(candd.time, "sleep", lambda s: None)
     assert candd._get_json("http://x")["data"] == {"ok": 1} and calls["n"] == 3
+
+
+def test_too_frequent_reply_is_retried_then_reported(monkeypatch):
+    import io
+    import json as _json
+
+    replies = [{"success": False, "code": 510, "message": "Requests are too frequent"}] * 2 + [{"data": {"ok": 1}}]
+    monkeypatch.setattr(candd.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(_json.dumps(replies.pop(0)).encode()))
+    monkeypatch.setattr(candd.time, "sleep", lambda s: None)
+    assert candd._get_json("http://x")["data"] == {"ok": 1}
+    always = {"success": False, "code": 510, "message": "Requests are too frequent"}
+    monkeypatch.setattr(candd.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(_json.dumps(always).encode()))
+    try:
+        candd._get_json("http://x")
+        raise AssertionError("should have raised")
+    except RuntimeError as e:
+        assert "510" in str(e) and "too frequent" in str(e)
+
+
+def test_nonblocking_get_starts_the_first_scan_and_reports_progress():
+    import threading
+    import time as _t
+
+    m = walk(6000, seed=13, step=0.006)
+    gate = threading.Event()
+
+    def f15(coin):
+        gate.wait(5)
+        return m
+
+    svc = candd.ScreenerDService(f15, lambda coin: h4_from(m), lambda: ["A", "B"], cache_seconds=60)
+    assert svc.get(block=False) is None                         # nothing cached: scan started in the background
+    assert svc.get(block=False) is None and svc.progress == (0, 2)
+    page = candd.render_scanning(svc.progress)
+    assert "0 of 2" in page and 'http-equiv="refresh"' in page
+    gate.set()
+    for _ in range(200):
+        if svc.get(block=False) is not None:
+            break
+        _t.sleep(0.05)
+    rep = svc.get(block=False)
+    assert rep is not None and {r["coin"] for r in rep["rows"]} == {"A", "B"} and svc.progress == (2, 2)

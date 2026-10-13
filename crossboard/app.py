@@ -150,9 +150,9 @@ app = FastAPI(title="crossboard")
 threading.Thread(target=loop, daemon=True).start()
 daytrade.start(get, tg, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
 # candidate D tab: same universe rule as the swing tab (top TOP perps by volume), 15m + 4H candles, refreshed in the background
-SCREEN_D = candd.ScreenerDService(lambda c: candd.fetch_mexc(c, "Min15", 4000), lambda c: candd.fetch_mexc(c, "Hour4", 1500),
+SCREEN_D = candd.ScreenerDService(lambda c: candd.fetch_mexc(c, "Min15", 3600), lambda c: candd.fetch_mexc(c, "Hour4", 1500),
                                   functools.partial(candd.fetch_universe, TOP, MINVOL, set() if KEEP_NONCRYPTO else candd.NONCRYPTO), REFRESH)
-threading.Thread(target=SCREEN_D.get, daemon=True).start()          # warm the cache so the first visit is not a 40 second wait
+threading.Thread(target=SCREEN_D.get, daemon=True).start()          # warm the cache until it finishes the page shows scan progress
 
 def check(request: Request):
     if TOKEN and request.query_params.get("token") != TOKEN: raise HTTPException(401, "token required")
@@ -176,14 +176,18 @@ def api_daytrade(request: Request):
 
 @app.get("/api/screener-d")
 def api_screener_d(request: Request):
-    check(request); return JSONResponse(json.loads(json.dumps(SCREEN_D.get(), default=str)))
+    check(request)
+    rep = SCREEN_D.get(block=False)
+    if rep is None: return JSONResponse({"scanning": True, "done": SCREEN_D.progress[0], "total": SCREEN_D.progress[1]}, status_code=202)
+    return JSONResponse(json.loads(json.dumps(rep, default=str)))
 
 @app.get("/screener-d")
 def screener_d_page(request: Request):
     check(request)
     q = ("?token=" + html.escape(request.query_params["token"], quote=True)) if TOKEN else ""
     nav = f'<div style="margin-bottom:10px;font-size:14px"><a href="/{q}">Trend Pullback Swing</a> · <a href="/daytrade{q}">1H day trade</a> · <b>Sweep Reversal Ladder</b></div>'
-    return HTMLResponse(candd.render_html(SCREEN_D.get(), nav=nav))
+    rep = SCREEN_D.get(block=False)
+    return HTMLResponse(candd.render_scanning(SCREEN_D.progress, nav) if rep is None else candd.render_html(rep, nav=nav))
 
 @app.get("/daytrade")
 def daytrade_page(request: Request):

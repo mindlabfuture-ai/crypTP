@@ -50,7 +50,7 @@ def cmd_run(cfg, args):
         executor = PaperExecutor(cfg.risk.paper_equity)
         equity = cfg.risk.paper_equity
     gate = RiskGate(cfg.risk)
-    print(f"mode={'LIVE' if live else 'PAPER'} testnet={cfg.exchange.testnet}")
+    print(f"mode={'LIVE' if live else 'PAPER'} testnet={cfg.exchange.testnet} demo={getattr(cfg.exchange, 'demo', False)}")
     while True:
         today = time.strftime("%Y-%m-%d", time.gmtime())
         if today != getattr(gate, "day", today):
@@ -204,7 +204,7 @@ def _screener_d_service(cfg):
     sc = getattr(cfg, "screener_d", None)
     fixed = list(getattr(sc, "symbols", None) or [])
     universe = fixed or partial(fetch_universe, int(getattr(sc, "top", 150)), float(getattr(sc, "min_volume", 2_000_000)))
-    return ScreenerDService(lambda coin: fetch_mexc(coin, "Min15", 4000), lambda coin: fetch_mexc(coin, "Hour4", 1500),
+    return ScreenerDService(lambda coin: fetch_mexc(coin, "Min15", 3600), lambda coin: fetch_mexc(coin, "Hour4", 1500),
                             universe, getattr(sc, "cache_seconds", 900))
 
 
@@ -410,7 +410,7 @@ def cmd_webhook(cfg, args):
     app.on_startup.append(warm)
     app.cleanup_ctx.append(ticker)
     port = int(os.environ.get("PORT", cfg.signals.port))
-    print(f"mode={'LIVE' if live else 'PAPER'} testnet={cfg.exchange.testnet} port={port}")
+    print(f"mode={'LIVE' if live else 'PAPER'} testnet={cfg.exchange.testnet} demo={getattr(cfg.exchange, 'demo', False)} port={port}")
     web.run_app(app, port=port)
 
 
