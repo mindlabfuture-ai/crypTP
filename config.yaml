@@ -1,5 +1,6 @@
 exchange:
   testnet: true            # use Bybit testnet until you trust the bot
+  demo: false              # true = Bybit Demo Trading (api-demo.bybit.com); overrides testnet; needs BYBIT_DEMO_API_KEY/SECRET
   market: linear           # USDT perpetuals
 
 screener:
