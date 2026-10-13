@@ -121,7 +121,8 @@ class Orchestrator:
             import anthropic
             if not os.environ.get("ANTHROPIC_API_KEY"):
                 raise RuntimeError("ANTHROPIC_API_KEY is not set")
-            self._client = anthropic.Anthropic()
+            ws = os.environ.get("ANTHROPIC_WORKSPACE_ID")   # only for API keys not scoped to a workspace
+            self._client = anthropic.Anthropic(default_headers={"anthropic-workspace-id": ws} if ws else None)
         return self._client
 
     # --- deterministic gates -------------------------------------------------
