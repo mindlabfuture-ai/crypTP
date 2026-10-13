@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import time
 
@@ -264,6 +265,23 @@ def _journal_service(cfg, db_path: str):
     return j, JournalService(j, fd, fh, list(jc.tradable), list(cfg.dashboard.symbols), jc.bench, funding)
 
 
+def _analyst_fn(cfg):
+    from functools import partial
+
+    from .analyst import report_from_file
+    ac = getattr(cfg, "analyst", None)
+    opts = {k: v for k, v in vars(ac).items() if k in ("maker_fee", "taker_fee", "slip_bps", "funding_8h", "max_leverage", "max_open_risk_pct")} if ac else {}
+    return partial(report_from_file, os.environ.get("CRYPTP_LEDGER") or getattr(ac, "ledger", "paper_ledger.jsonl"), opts,
+                   orch_path=os.environ.get("CRYPTP_ORCH_LOG") or getattr(ac, "orchestrator_log", "state/orchestrator.jsonl"))
+
+
+def cmd_analyst(cfg, args):
+    """Read-only capital / PnL / cost report from the paper ledger."""
+    from .analyst import render_text
+    rep = _analyst_fn(cfg)()
+    print(json.dumps(rep, indent=2, default=str) if args.json else render_text(rep))
+
+
 def cmd_journal(cfg, args):
     """Paper journal from the command line: tick (propose + update), decide, report."""
     import json as _json
@@ -347,7 +365,8 @@ def cmd_webhook(cfg, args):
     if os.environ.get("JOURNAL_ENABLED", "no").lower() == "yes":
         journal, jsvc = _journal_service(cfg, os.environ.get("CRYPTP_DB") or "journal.db")
     app = create_app(agent, os.environ.get("TV_WEBHOOK_SECRET", ""), dash, os.environ.get("DASHBOARD_TOKEN", ""),
-                     journal, os.environ.get("JOURNAL_TOKEN", ""), jsvc, _screener_d_service(cfg), _fundamentals_service(cfg))
+                     journal, os.environ.get("JOURNAL_TOKEN", ""), jsvc, _screener_d_service(cfg), _fundamentals_service(cfg),
+                     analyst=_analyst_fn(cfg))
 
     async def journal_loop(_app):
         task = None
@@ -458,6 +477,8 @@ def main():
     jn.add_argument("--tick", action="store_true", help="propose today's candidates (after 00:05 UTC) and update outcomes")
     jn.add_argument("--decide", nargs=2, metavar=("ID", "approve|skip"))
     jn.add_argument("--note", default="")
+    an = sub.add_parser("analyst", help="capital, exposure, PnL and costs from the paper ledger (read-only)")
+    an.add_argument("--json", action="store_true")
     al = sub.add_parser("alerts", help="Telegram alerts for coins near their 200-day average")
     al.add_argument("--chat-ids", action="store_true", help="list chats that messaged your bot (to find TELEGRAM_CHAT_ID)")
     al.add_argument("--test", action="store_true", help="send a test message")
@@ -470,7 +491,7 @@ def main():
     oc.add_argument("--log", default="state/orchestrator.jsonl")
     args = p.parse_args()
     cfg = load_config(args.config)
-    {"scan": cmd_scan, "analyze": cmd_analyze, "run": cmd_run, "webhook": cmd_webhook, "backtest": cmd_backtest, "popular": cmd_popular, "trend": cmd_trend, "dashboard": cmd_dashboard, "screener-d": cmd_screener_d, "fundamentals": cmd_fundamentals, "journal": cmd_journal, "alerts": cmd_alerts, "orchestrate": cmd_orchestrate}[args.cmd](cfg, args)
+    {"scan": cmd_scan, "analyze": cmd_analyze, "run": cmd_run, "webhook": cmd_webhook, "backtest": cmd_backtest, "popular": cmd_popular, "trend": cmd_trend, "dashboard": cmd_dashboard, "screener-d": cmd_screener_d, "fundamentals": cmd_fundamentals, "journal": cmd_journal, "alerts": cmd_alerts, "orchestrate": cmd_orchestrate, "analyst": cmd_analyst}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":

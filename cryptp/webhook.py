@@ -12,7 +12,7 @@ from .signals import parse_signal
 
 
 def create_app(agent, secret: str, dashboard=None, dashboard_token: str = "", journal=None, journal_token: str = "",
-               journal_service=None, screener_d=None, fundamentals=None) -> web.Application:
+               journal_service=None, screener_d=None, fundamentals=None, analyst=None) -> web.Application:
     if not secret:
         raise ValueError("TV_WEBHOOK_SECRET must be set")
 
@@ -147,6 +147,21 @@ def create_app(agent, secret: str, dashboard=None, dashboard_token: str = "", jo
     async def scr_old(request: web.Request) -> web.Response:      # candidate C screener was replaced by D; keep old bookmarks working
         raise web.HTTPFound("/screener-d" + (f"?{request.query_string}" if request.query_string else ""))
 
+    async def analyst_page(request: web.Request) -> web.Response:
+        if analyst is None:
+            return web.Response(status=404, text="analyst not enabled")
+        if not _authorised(request):
+            return web.Response(status=403, text="forbidden")
+        from .analyst import render_html as render_analyst
+        return web.Response(text=render_analyst(await asyncio.to_thread(analyst)), content_type="text/html")
+
+    async def analyst_json(request: web.Request) -> web.Response:
+        if analyst is None:
+            return web.json_response({"error": "analyst not enabled"}, status=404)
+        if not _authorised(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        return web.json_response(await asyncio.to_thread(analyst))
+
     async def root(_):
         raise web.HTTPFound("/dashboard" if dashboard is not None else "/health")
 
@@ -156,5 +171,6 @@ def create_app(agent, secret: str, dashboard=None, dashboard_token: str = "", jo
                     web.get("/screener-d", scr_page), web.get("/api/screener-d", scr_json), web.get("/screener-c", scr_old),
                     web.get("/fundamentals", fund_page), web.get("/api/fundamentals", fund_json), web.get("/api/fundamentals/risk", fund_risk),
                     web.get("/api/fundamentals/context", fund_context),
-                    web.get("/journal", journal_page), web.get("/api/journal", journal_json), web.post("/journal/decide", journal_decide)])
+                    web.get("/journal", journal_page), web.get("/api/journal", journal_json), web.post("/journal/decide", journal_decide),
+                    web.get("/analyst", analyst_page), web.get("/api/analyst", analyst_json)])
     return app

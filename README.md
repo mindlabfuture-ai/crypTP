@@ -118,3 +118,10 @@ already near the line. Not an entry signal by itself: near the line is where the
 
 ## Not built yet
 Claude analyst layer (news/sentiment narrative; the fundamentals page only lists headlines), persistent trade log, WebSocket feeds.
+
+## Financial analyst (read-only)
+`cryptp/analyst.py` reports balance, equity, open exposure, realized/unrealized PnL (USDT and R) and fee / slippage / funding costs per trade and per
+strategy, from an append-only JSONL paper ledger (`CRYPTP_LEDGER`, default `paper_ledger.jsonl`; event format in the module docstring: `deposit`,
+`withdrawal`, `mark`, `trade`). It never places orders. `python -m cryptp analyst [--json]`, or `/analyst` and `/api/analyst` on the webhook server
+(same `DASHBOARD_TOKEN` as the dashboard). Costs missing from the ledger are estimated from the MEXC USDT-M fee schedule in `config.yaml`
+(`analyst:`; verify your tier) and flagged `estimated`. It also summarises `state/orchestrator.jsonl` decisions if present.

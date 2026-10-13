@@ -87,3 +87,13 @@ fundamentals:              # macro calendar + crypto headlines (/fundamentals, /
   max_stale_hours: 12      # calendar older than this => status UNKNOWN (the caller decides to fail open or closed)
   calendar_cache_seconds: 3600   # the source is rate limited: do not go lower
   news_cache_seconds: 600
+
+analyst:                   # financial analyst (read-only): capital, exposure, PnL, fees/slippage/funding from the paper ledger (cryptp/analyst.py)
+  ledger: paper_ledger.jsonl             # or env CRYPTP_LEDGER; written by the trading agent, appended only
+  orchestrator_log: state/orchestrator.jsonl
+  maker_fee: 0.0002        # MEXC USDT-M perp regular tier: VERIFY against your account tier
+  taker_fee: 0.0006
+  slip_bps: 2.0            # assumed per taker leg when the ledger has no intended price
+  funding_8h: 0.0001       # assumed 0.01%/8h when funding is not logged
+  max_leverage: 3.0        # warn above this exposure / equity
+  max_open_risk_pct: 2.0   # warn above this summed risk-at-stop / equity
