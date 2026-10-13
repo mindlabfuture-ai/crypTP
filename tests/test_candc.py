@@ -1,0 +1,127 @@
+import asyncio
+
+import numpy as np
+import pandas as pd
+from aiohttp.test_utils import TestClient, TestServer
+
+from cryptp import candc
+from cryptp.webhook import create_app
+
+
+def frame(o, h, l, c, start="2026-08-03", freq="15min"):
+    ts = pd.date_range(start, periods=len(c), freq=freq, tz="UTC")
+    return pd.DataFrame({"ts": ts, "open": o, "high": h, "low": l, "close": c})
+
+
+def walk(n, seed=1, step=0.004, start=100.0):
+    r = np.random.default_rng(seed)
+    c = start * np.exp(np.cumsum(r.normal(0, step, n)))
+    o = np.r_[start, c[:-1]]
+    return frame(o, np.maximum(o, c) * 1.002, np.minimum(o, c) * 0.998, c)
+
+
+def h4_from(m15):
+    d = m15.set_index("ts").resample("4h").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    return d.reset_index()
+
+
+def prep_long(m15):
+    return candc._prep_side(m15, False)
+
+
+def test_short_history_is_reported_not_guessed():
+    m = walk(500)
+    assert candc.evaluate(m, h4_from(m), "X")["state"] == "INSUFFICIENT_HISTORY"
+
+
+def test_ladder_trade_fills_levels_and_stops_out():
+    # flat 100, ATR ~ 1; a bullish displacement candle leaves a gap 102..104 (candle 1 high 102, candle 3 low 104), then price dips
+    n = 60
+    o = np.full(n, 100.0); h = np.full(n, 100.5); l = np.full(n, 99.5); c = np.full(n, 100.0)
+    k = 20                                               # CHoCH bar
+    o[22], h[22], l[22], c[22] = 101.6, 102.0, 99.8, 101.8     # candle 1 of the gap (high 102)
+    o[23], h[23], l[23], c[23] = 101.8, 107.0, 101.7, 106.5    # displacement candle (body 4.7 >> ATR)
+    o[24], h[24], l[24], c[24] = 106.5, 107.5, 104.0, 105.0    # candle 3, low 104 -> gap 102..104, FVG forms on bar 24
+    o[25:], h[25:], l[25:], c[25:] = 105.0, 105.5, 104.5, 105.0   # price stays above the gap...
+    l[26] = 102.9                                              # ...then dips to the middle of the gap (103), not below the far edge
+    c[26] = 103.5
+    P = dict(ts=pd.date_range("2026-08-03", periods=n, freq="15min", tz="UTC"), o=o, h=h, l=l, c=c, n=n, a=np.full(n, 1.0))
+    t = candc._ladder_trade(P, k, swl=99.0)
+    # levels: top 104, half 103.5, middle 103 (weights 1:2:3), average (104 + 2*103.5 + 3*103) / 6 = 103.3333, stop 99 - 0.3 = 98.7
+    assert t["state"] == "OPEN" and np.allclose(t["levels"], [104.0, 103.5, 103.0]) and abs(t["avg"] - 103.3333333) < 1e-6
+    assert abs(t["filled"] - 1.0) < 1e-9 and abs(t["stop"] - 98.7) < 1e-9
+    l[30] = 98.0                                               # a deep low inside the validity window fills every level, then the stop hits (stop first)
+    t = candc._ladder_trade(P, k, swl=99.0)
+    assert t["state"] == "CLOSED" and t["exit"] == "stop" and abs(t["r"] + 1.0) < 1e-9
+    l[30] = 104.5
+    l[45] = 98.0                                               # stop after the ladder expired
+    l[26] = 103.8                                              # only the top level (weight 1/6) fills: loses 1/6 * (104 - 98.7) / risk
+    t = candc._ladder_trade(P, k, swl=99.0)
+    assert t["state"] == "CLOSED" and abs(t["filled"] - 1 / 6) < 1e-9 and abs(t["r"] + (104 - 98.7) / 6 / (103.3333333 - 98.7)) < 1e-6
+
+
+def test_ladder_unfilled_is_not_a_trade():
+    n = 60
+    o = np.full(n, 100.0); h = np.full(n, 100.5); l = np.full(n, 99.5); c = np.full(n, 100.0)
+    o[22], h[22], l[22], c[22] = 101.6, 102.0, 99.8, 101.8
+    o[23], h[23], l[23], c[23] = 101.8, 107.0, 101.7, 106.5
+    o[24], h[24], l[24], c[24] = 106.5, 112.0, 106.0, 111.0    # gap 102..106, price never comes back
+    l[25:] = 108.0; h[25:] = 112.0; c[25:] = 110.0; o[25:] = 110.0
+    P = dict(ts=pd.date_range("2026-08-03", periods=n, freq="15min", tz="UTC"), o=o, h=h, l=l, c=c, n=n, a=np.full(n, 1.0))
+    assert candc._ladder_trade(P, 20, swl=99.0)["state"] == "NONE"
+
+
+def test_no_lookahead_in_setups():
+    m = walk(4000, seed=3, step=0.006)
+    h4 = h4_from(m)
+    full = candc._setups(prep_long(m), np.ones(len(m), bool))
+    cut = 3000
+    part = candc._setups(prep_long(m.iloc[:cut].reset_index(drop=True)), np.ones(cut, bool))
+    # every setup found on truncated data must also be found, identical, on the full data
+    assert all(s in full for s in part if s[0] < cut - candc.PIV - 1)
+
+
+def test_evaluate_runs_on_random_walk_and_renders():
+    m = walk(6000, seed=5, step=0.006)
+    row = candc.evaluate(m, h4_from(m), "ABC<>")
+    assert row["state"] in candc.ORDER and row["bias"] in ("LONG", "SHORT")
+    rep = candc.build_report([row, dict(coin="ERR", state="ERROR", error="boom <b>", bias=None, close=None)])
+    page = candc.render_html(rep)
+    assert "ABC&lt;&gt;" in page and "<b>" not in page.split("boom")[1][:6] and "Candidate C screener" in page
+    assert "Candidate C screener" in candc.render_text(rep)
+
+
+def test_service_isolates_a_failing_symbol_and_caches():
+    m = walk(6000, seed=7, step=0.006)
+    calls = {"n": 0}
+
+    def f15(coin):
+        calls["n"] += 1
+        if coin == "BAD":
+            raise RuntimeError("down")
+        return m
+
+    svc = candc.ScreenerCService(f15, lambda coin: h4_from(m), ["OK", "BAD"], cache_seconds=60)
+    rep = svc.get()
+    assert {r["coin"]: r["state"] for r in rep["rows"]}["BAD"] == "ERROR"
+    svc.get()
+    assert calls["n"] == 2                                      # second call served from the cache
+
+
+def test_route_serves_page_and_json_and_honours_the_token():
+    class Svc:
+        def get(self):
+            return candc.build_report([dict(coin="ETH", state="IDLE", bias="LONG", close=1.0)])
+
+    async def go():
+        app = create_app(object(), "secret", None, "tok", screener_c=Svc())
+        async with TestClient(TestServer(app)) as cl:
+            assert (await cl.get("/screener-c")).status == 403
+            r = await cl.get("/screener-c?token=tok")
+            assert r.status == 200 and "Candidate C screener" in await r.text()
+            j = await (await cl.get("/api/screener-c?token=tok")).json()
+            assert j["rows"][0]["coin"] == "ETH"
+        app2 = create_app(object(), "secret")
+        async with TestClient(TestServer(app2)) as cl:
+            assert (await cl.get("/screener-c")).status == 404
+    asyncio.run(go())

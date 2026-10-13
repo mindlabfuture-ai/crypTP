@@ -192,6 +192,25 @@ def _dashboard_service(cfg, ex=None, csv_dir=None):
     return DashboardService(fetch, d.symbols, d.sma, d.near_pct, d.cache_seconds, funding, getattr(d, "watchlist", []))
 
 
+def _screener_c_service(cfg):
+    """Candidate C screener: MEXC public 15m / 4H candles (closed only). Never touches the trading agent's exchange."""
+    from .candc import SYMBOLS, ScreenerCService, fetch_mexc
+
+    sc = getattr(cfg, "screener_c", None)
+    symbols = list(getattr(sc, "symbols", None) or SYMBOLS)
+    return ScreenerCService(lambda coin: fetch_mexc(coin, "Min15", 4000), lambda coin: fetch_mexc(coin, "Hour4", 1500),
+                            symbols, getattr(sc, "cache_seconds", 120))
+
+
+def cmd_screener_c(cfg, args):
+    import json as _json
+
+    from .candc import render_text
+
+    rep = _screener_c_service(cfg).get()
+    print(_json.dumps(rep, indent=2, default=str) if args.json else render_text(rep))
+
+
 def cmd_dashboard(cfg, args):
     import json as _json
 
@@ -299,7 +318,7 @@ def cmd_webhook(cfg, args):
     if os.environ.get("JOURNAL_ENABLED", "no").lower() == "yes":
         journal, jsvc = _journal_service(cfg, os.environ.get("CRYPTP_DB") or "journal.db")
     app = create_app(agent, os.environ.get("TV_WEBHOOK_SECRET", ""), dash, os.environ.get("DASHBOARD_TOKEN", ""),
-                     journal, os.environ.get("JOURNAL_TOKEN", ""), jsvc)
+                     journal, os.environ.get("JOURNAL_TOKEN", ""), jsvc, _screener_c_service(cfg))
 
     async def journal_loop(_app):
         task = None
@@ -386,6 +405,8 @@ def main():
     db = sub.add_parser("dashboard")
     db.add_argument("--csv-dir", help="read DIR/{COIN}_1d.csv instead of fetching from the exchange")
     db.add_argument("--json", action="store_true")
+    sc = sub.add_parser("screener-c", help="candidate C screener (weekly sweep + CHoCH + FVG ladder, 4H bias)")
+    sc.add_argument("--json", action="store_true")
     w = sub.add_parser("webhook")
     w.add_argument("--live", action="store_true")
     jn = sub.add_parser("journal", help="paper trade journal (RS pullback rules)")
@@ -400,7 +421,7 @@ def main():
     al.add_argument("--db", default="alerts.db")
     args = p.parse_args()
     cfg = load_config(args.config)
-    {"scan": cmd_scan, "analyze": cmd_analyze, "run": cmd_run, "webhook": cmd_webhook, "backtest": cmd_backtest, "popular": cmd_popular, "trend": cmd_trend, "dashboard": cmd_dashboard, "journal": cmd_journal, "alerts": cmd_alerts}[args.cmd](cfg, args)
+    {"scan": cmd_scan, "analyze": cmd_analyze, "run": cmd_run, "webhook": cmd_webhook, "backtest": cmd_backtest, "popular": cmd_popular, "trend": cmd_trend, "dashboard": cmd_dashboard, "screener-c": cmd_screener_c, "journal": cmd_journal, "alerts": cmd_alerts}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":
