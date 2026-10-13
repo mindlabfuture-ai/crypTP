@@ -163,18 +163,18 @@ def render(d: dict, now: str = "") -> str:
     an = d["analyst"]
     if an and "error" not in an:
         c, p, x = an["costs"], an["pnl"], an["exposure"]
-        b.append("<h2>PnL, fees and exposure <span class=mute>(financial analyst, from the paper ledger)</span></h2><div class=cards>" +
+        b.append("<h2>Financer <span class=mute>(PnL, fees and exposure from the paper ledger)</span></h2><div class=cards>" +
                  card("Realized", _n(p["realized"], "{:+,.2f}"), _cls(p["realized"])) + card("Unrealized", _n(p["unrealized"], "{:+,.2f}"), _cls(p["unrealized"])) +
                  card("Fees paid", _n(c["fees"])) + card("Open notional", _n(x["notional"])) + card("Leverage", _n(x["leverage"], "{:.2f}x")) +
                  card("Open risk", _n(x["open_risk_pct"], "{:.2f}%")) + "</div>")
         for w in an["warnings"]:
             b.append(f"<div class=sub>{e(w)}</div>")
     elif an:
-        b.append(f"<div class=sub>Analyst unavailable: {e(an['error'])}</div>")
+        b.append(f"<div class=sub>Financer unavailable: {e(an['error'])}</div>")
 
     n = d["news"]
     ncls = {"BLOCK": "neg", "CAUTION": "warnc", "CLEAR": "pos"}.get(n["status"], "mute")
-    b.append(f"<h2>News agent</h2><div><span class='pill {ncls}'>{e(n['status'])}</span> <span class=sub>{e(n.get('reason') or '')}</span></div>")
+    b.append(f"<h2>Newscaster <span class=mute>(news and economic calendar)</span></h2><div><span class='pill {ncls}'>{e(n['status'])}</span> <span class=sub>{e(n.get('reason') or '')}</span></div>")
     if n.get("error"):
         b.append(f"<div class=sub>{e(n['error'])}</div>")
     if n.get("next_event"):
@@ -199,7 +199,7 @@ def render(d: dict, now: str = "") -> str:
              f"{lim['max_gross_leverage']}x gross. Swing {'on' if lim['swing_enabled'] else 'off'}, ladder {'on' if lim['ladder_enabled'] else 'off'}.</div>")
 
     o = d["orchestrator"]
-    b.append(f"<h2>Brainer (orchestrator) decisions <span class=mute>({'ON' if o['enabled'] else 'off: set ORCHESTRATOR_ENABLED=yes'}"
+    b.append(f"<h2>Brainer decisions <span class=mute>({'ON' if o['enabled'] else 'off: set ORCHESTRATOR_ENABLED=yes'}"
              f"{', ' + ', '.join(f'{k} {v}' for k, v in sorted(o['counts'].items())) + ' in last ' + str(o['total']) if o['counts'] else ''})</span></h2>")
     b.append("<div class=wrap><table><tr><th>Time (UTC)</th><th>Coin</th><th>Strategy</th><th>Side</th><th>Action</th><th>Size x</th><th>Conf</th><th>Source</th><th>Reasons</th></tr>")
     for r in o["recent"]:
@@ -212,19 +212,19 @@ def render(d: dict, now: str = "") -> str:
     b.append("</table></div>")
 
     if st:
-        b.append("<h2>Open and pending</h2><div class=wrap><table><tr><th>Strategy</th><th>Coin</th><th>Side</th><th>Status</th><th>Entry</th><th>Mark</th><th>Stop</th><th>Target</th><th>R now</th><th>Risk</th></tr>")
+        b.append("<h2>Trader: open and pending</h2><div class=wrap><table><tr><th>Strategy</th><th>Coin</th><th>Side</th><th>Status</th><th>Entry</th><th>Mark</th><th>Stop</th><th>Target</th><th>R now</th><th>Risk</th></tr>")
         for r in st["open"]:
             fl = f" ({float(r['filled']) * 100:.0f}% filled)" if r.get("filled") is not None and r["status"] == "open" else ""
             b.append(f"<tr><td>{e(r['name'])}</td><td>{e(r['coin'])}</td><td>{r['side']}</td><td>{e(r['status'] + fl)}</td><td>{_px(r['entry'] or r['planned_entry'])}</td>"
                      f"<td>{_px(r['mark'])}</td><td>{_px(r['stop'])}</td><td>{_px(r['target'])}</td><td class='{_cls(r['r_now'])}'>{_n(r['r_now'], '{:+.2f}')}</td><td>{_n(r['risk_pct'], '{:.2f}%')}</td></tr>")
         if not st["open"]:
             b.append("<tr><td colspan=10 class=mute>Nothing open.</td></tr>")
-        b.append("</table></div><h2>By strategy</h2><div class=wrap><table><tr><th>Strategy</th><th>Trades</th><th>Win</th><th>Avg R</th><th>Total R</th></tr>")
+        b.append("</table></div><h2>Trader: by strategy</h2><div class=wrap><table><tr><th>Strategy</th><th>Trades</th><th>Win</th><th>Avg R</th><th>Total R</th></tr>")
         for k, name in (("swing", "Trend Pullback Swing"), ("ladder", "Sweep Reversal Ladder")):
             s = st["stats"][k]
             b.append(f"<tr><td>{name}</td><td>{s['trades']}</td><td>{_n(s['win_pct'], '{:.0f}%')}</td><td class='{_cls(s['avg_r'])}'>{_n(s['avg_r'], '{:+.2f}')}</td>"
                      f"<td class='{_cls(s['total_r'])}'>{_n(s['total_r'], '{:+.1f}')}</td></tr>")
-        b.append("</table></div><h2>Closed trades (last 30)</h2><div class=wrap><table><tr><th>Closed</th><th>Strategy</th><th>Coin</th><th>Side</th><th>Entry</th><th>Exit</th><th>Why</th><th>PnL</th><th>R</th></tr>")
+        b.append("</table></div><h2>Trader: closed trades (last 30)</h2><div class=wrap><table><tr><th>Closed</th><th>Strategy</th><th>Coin</th><th>Side</th><th>Entry</th><th>Exit</th><th>Why</th><th>PnL</th><th>R</th></tr>")
         for t in st["recent"]:
             b.append(f"<tr><td>{e(str(t.get('closed_at', ''))[:16].replace('T', ' '))}</td><td>{e(t.get('strategy', ''))}</td><td>{e(t.get('coin', ''))}</td><td>{e(t.get('side', ''))}</td>"
                      f"<td>{_px(t.get('entry'))}</td><td>{_px(t.get('exit_price'))}</td><td>{e(t.get('exit_reason', ''))}</td>"
