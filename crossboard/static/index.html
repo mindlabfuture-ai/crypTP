@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crossboard</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#14171c;--muted:#5f6b7a;--line:#e3e7ec;--long:#0f8a4b;--short:#c23a3a;--accent:#2457d6;--chip:#eef1f5}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1317;--card:#171c22;--text:#e8ecf1;--muted:#97a3b2;--line:#27303a;--long:#3ecf86;--short:#ff6b6b;--accent:#7aa2ff;--chip:#202833}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:20px;margin:0 0 2px}.sub{color:var(--muted);font-size:13px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.tab{border:1px solid var(--line);background:var(--card);color:var(--text);padding:7px 12px;border-radius:999px;cursor:pointer;font:inherit}
+.tab[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.tab b{opacity:.8;margin-left:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:auto}
+table{width:100%;border-collapse:collapse;min-width:640px}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em;cursor:pointer;user-select:none}
+tr:last-child td{border-bottom:0}
+.long{color:var(--long);font-weight:600}.short{color:var(--short);font-weight:600}.muted{color:var(--muted)}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--chip);font-size:12px}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+.note{color:var(--muted);font-size:12px;margin-top:14px}
+.warn{background:#fff4d6;color:#6b4e00;border-radius:8px;padding:8px 12px;margin:12px 0;font-size:13px}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>Crossboard</h1>
+<div class="sub" id="meta">loading…</div>
+<div class="bar" id="tabs"></div>
+<div class="card"><table><thead id="head"></thead><tbody id="body"></tbody></table><div id="empty" class="empty" hidden></div></div>
+<p class="note">4H closed candles on MEXC USDT perpetuals. Rule: 100 EMA crossed the 200 within 20 days, price pulled back to the 20 EMA, then closed above the previous 3 candles' high (mirror for shorts). Stop = last 5 candles' extreme ∓ 0.3 ATR, target 5R. Backtest: +0.29R per trade over 4 years on 25 tokens, fees included, with weak years. A screening aid for paper trading, not advice; no orders are placed. The tested rule covered 25 large tokens only.</p>
+</main>
+<script>
+const q=new URLSearchParams(location.search), tok=q.get('token');
+const API='/api/data'+(tok?('?token='+encodeURIComponent(tok)):'');
+const TABS=[
+ {k:'signal',t:'Signals',f:r=>r.signal,cols:['symbol','signal','price','stop','target','risk_pct','vol24_m'],hint:'Entry rule met on the last closed 4H candle. Enter at the next 4H open.'},
+ {k:'armed',t:'Armed (waiting for breakout)',f:r=>r.armed&&!r.signal,cols:['symbol','armed','price','gap_pct','since_days','vol24_m'],hint:'Cross within 20 days and price at the 20 EMA. Waiting for a 3-candle breakout close.'},
+ {k:'approach',t:'About to cross',f:r=>r.group==='APPROACHING',cols:['symbol','direction','price','gap_pct','est_hours','vol24_m'],hint:'100 EMA within 1% of the 200 and closing. Estimated hours are a straight-line guess.'},
+ {k:'crossed',t:'Just crossed (20 days)',f:r=>r.group==='JUST CROSSED',cols:['symbol','direction','price','gap_pct','since_days','vol24_m'],hint:'Watch for the pullback to the 20 EMA.'},
+ {k:'all',t:'All',f:r=>true,cols:['symbol','price','gap_pct','group','direction','armed','vol24_m'],hint:''}];
+const LBL={symbol:'Token',signal:'Signal',price:'Price',stop:'Stop',target:'Target (5R)',risk_pct:'Risk %',vol24_m:'24h vol ($M)',armed:'Armed',gap_pct:'100–200 gap %',since_days:'Days since cross',direction:'Cross',est_hours:'Est. hours',group:'Group'};
+let data=null,tab='signal',sort={k:null,d:1};
+const fmt=(v,k)=>{if(v===null||v===undefined||v==='')return '<span class="muted">–</span>';
+ if(['signal','armed'].includes(k))return `<span class="${v==='long'?'long':'short'}">${v.toUpperCase()}</span>`;
+ if(k==='direction')return `<span class="${v.includes('long')?'long':'short'}">${v}</span>`;
+ if(typeof v==='number'){if(['price','stop','target'].includes(k))return v<1?v.toPrecision(4):v.toLocaleString(undefined,{maximumFractionDigits:v<100?4:2});return v}
+ return v};
+function render(){
+ const T=TABS.find(x=>x.k===tab);let rows=data.rows.filter(T.f);
+ if(sort.k)rows=[...rows].sort((a,b)=>((a[sort.k]??-1e18)>(b[sort.k]??-1e18)?1:-1)*sort.d);
+ document.getElementById('tabs').innerHTML=TABS.map(x=>`<button class="tab" aria-pressed="${x.k===tab}" data-k="${x.k}">${x.t}<b>${data.rows.filter(x.f).length}</b></button>`).join('');
+ document.getElementById('head').innerHTML='<tr>'+T.cols.map(c=>`<th data-c="${c}">${LBL[c]}</th>`).join('')+'</tr>';
+ document.getElementById('body').innerHTML=rows.map(r=>'<tr>'+T.cols.map(c=>`<td>${c==='symbol'?`<a href="https://www.tradingview.com/chart/?symbol=MEXC:${r.symbol}USDT.P" target="_blank" rel="noopener">${r.symbol}</a>`:fmt(r[c],c)}</td>`).join('')+'</tr>').join('');
+ const e=document.getElementById('empty');e.hidden=rows.length>0;e.textContent=rows.length?'':'Nothing here right now. '+T.hint;
+ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{tab=b.dataset.k;sort={k:null,d:1};render()});
+ document.querySelectorAll('th').forEach(h=>h.onclick=()=>{sort={k:h.dataset.c,d:sort.k===h.dataset.c?-sort.d:-1};render()});
+}
+async function load(){
+ try{const r=await fetch(API);if(!r.ok)throw new Error(r.status===401?'token required (add ?token=…)':'HTTP '+r.status);data=await r.json();
+  const m=document.getElementById('meta');
+  m.textContent=data.updated?`Updated ${new Date(data.updated).toLocaleString()} · ${data.scanned} perps scanned${data.scanning?' · refreshing…':''}${data.error?' · last error: '+data.error:''}`:(data.error?'Error: '+data.error:'First scan running, this takes about a minute…');
+  if(data.rows.length||data.updated)render();
+ }catch(e){document.getElementById('meta').textContent=String(e.message||e)}
+}
+load();setInterval(load,60000);
+</script>
+</body>
+</html>
