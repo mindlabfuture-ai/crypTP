@@ -74,3 +74,13 @@ screener_d:                # Sweep Reversal Ladder (candidate D) screener page (
   min_volume: 2000000      # ... with at least this much USDT 24h turnover
   cache_seconds: 900       # refresh at most this often (a stale page is served at once and refreshed in the background)
   # symbols: [ETH, SOL]    # optional: pin a fixed coin list (MEXC COIN_USDT) instead of the auto universe; the backtest used 25 coins (SYMBOLS in cryptp/candd.py)
+
+analyst:                   # financial analyst (read-only): capital, exposure, PnL, fees/slippage/funding from the paper ledger (cryptp/analyst.py)
+  ledger: paper_ledger.jsonl             # or env CRYPTP_LEDGER; written by the trading agent, appended only
+  orchestrator_log: state/orchestrator.jsonl
+  maker_fee: 0.0002        # MEXC USDT-M perp regular tier: VERIFY against your account tier
+  taker_fee: 0.0006
+  slip_bps: 2.0            # assumed per taker leg when the ledger has no intended price
+  funding_8h: 0.0001       # assumed 0.01%/8h when funding is not logged
+  max_leverage: 3.0        # warn above this exposure / equity
+  max_open_risk_pct: 2.0   # warn above this summed risk-at-stop / equity
