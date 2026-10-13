@@ -7,7 +7,7 @@
 | **Trend Pullback Swing** | 4H 100/200 EMA cross within 120 candles, pullback to the 20 EMA, close beyond the prior 3 highs/lows, entry next 4H open, stop = 5-candle extreme -/+ 0.3 ATR, 5R, 144-candle cap (`grade1-strategy/final-suggestion.md`, same code path as `scan_4h.py`) | 0.20% of equity |
 | **Sweep Reversal Ladder** (candidate D) | 4H 100/200 bias + 200 EMA slope over 6 bars, previous-week sweep, CHoCH, first displacement 15m FVG, ladder at gap top / halfway / middle sized 1:2:3, stop = sweep extreme -/+ 0.3 ATR, 3R from the **filled average**, 72h cap after the first fill (`cryptp/candd.py`, the screener behind `/screener-d`) | 0.20% of equity if every level fills |
 
-Default universe: the 25 coins both strategies were backtested on (`cryptp.candd.SYMBOLS`). Wider lists are untested.
+Default universe: **auto watchlist**, the same list the dashboards scan (top 150 MEXC USDT perps by 24h volume, at least 2M USDT, stock/commodity/gold/index perps skipped), rebuilt hourly; any coin with an open or pending trade is always kept in the scan. A cycle over ~110 coins takes about 2 minutes. **Both backtests used only 25 coins**: results on the wider, smaller and newer coins are untested, so treat paper results from the extra coins separately (the ledger and `trades.csv` have the coin on every trade). To go back, set `symbols: [ETH, SOL, ...]` (e.g. `cryptp.candd.SYMBOLS`). With many more signals the 6-trade / 1.5% open-risk caps will bind and the first signals in volume order win.
 
 ## Run
 

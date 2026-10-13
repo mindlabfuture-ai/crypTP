@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from ..candd import SYMBOLS
+from ..candd import SYMBOLS  # noqa: F401  (the 25 coins both strategies were backtested on)
 
 
 @dataclass
@@ -62,8 +62,17 @@ class Live:
 
 
 @dataclass
+class Universe:
+    top: int = 150                        # same rule as the crossboard dashboards: top N MEXC USDT perps by 24h turnover
+    min_volume_usd: float = 2_000_000
+    refresh_minutes: int = 60             # how often the list is rebuilt (open positions are always kept in the scan)
+    exclude: list[str] = field(default_factory=lambda: ["XAUT", "PAXG", "NAS100", "SP500", "SPX500", "US500"])     # tokenized gold and indices on top of candd.NONCRYPTO
+
+
+@dataclass
 class Settings:
-    symbols: list[str] = field(default_factory=lambda: list(SYMBOLS))     # the 25 coins both strategies were backtested on
+    symbols: list[str] | str = "auto"     # "auto" = the dashboards' watchlist (universe below); or a fixed list of coins, e.g. the 25 backtested ones
+    universe: Universe = field(default_factory=Universe)
     equity: float = 1000.0                # paper starting equity (USDT)
     state_dir: str = "state/tradebot"
     kill_file: str = "KILL"

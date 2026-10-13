@@ -10,9 +10,12 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import pandas as pd
 
-from ..candd import CAP, RR as LADDER_RR, WAIT
+from ..candd import CAP, RR as LADDER_RR, NONCRYPTO, SYMBOLS, WAIT, fetch_universe
 from .config import Settings
 from .model import CANCELLED, CLOSED, LADDER, OPEN, PENDING, SWING, Pos
 from .ledger import Ledger
@@ -39,8 +42,14 @@ class NullBroker:
 
 
 class Engine:
-    def __init__(self, s: Settings, state: State, fetch15: Fetch, fetch4h: Fetch, broker=None, reviewer: Reviewer | None = None):
+    def __init__(self, s: Settings, state: State, fetch15: Fetch, fetch4h: Fetch, broker=None, reviewer: Reviewer | None = None,
+                 universe: Callable[[], list[str]] | None = None, workers: int = 4):
         self.s, self.st, self.fetch15, self.fetch4h = s, state, fetch15, fetch4h
+        self._universe_fn = universe or (lambda: fetch_universe(s.universe.top, s.universe.min_volume_usd, NONCRYPTO | set(s.universe.exclude)))
+        self._universe: list[str] = []
+        self._universe_at = 0.0
+        self.workers = workers
+        self.coins_scanned = 0
         self.risk, self.broker, self.reviewer = RiskManager(s), broker or NullBroker(), reviewer
         self.ledger = Ledger(s.ledger_path or os.getenv("CRYPTP_LEDGER", "paper_ledger.jsonl"), state.dir, s.costs)
         self.marks: dict[str, float] = {}
@@ -67,6 +76,24 @@ class Engine:
             self._say(f"{setup['symbol']}: {setup['strategy']} skipped by reviewer")
         return out
 
+    def coins(self) -> list[str]:
+        """Coins to scan this cycle: the fixed list, or the auto watchlist (rebuilt hourly; the last good list is kept if MEXC's ticker fails,
+        falling back to the 25 backtested coins on a cold start), plus every coin with an open or pending trade so it is always managed."""
+        if self.s.symbols == "auto":
+            if time.time() - self._universe_at > self.s.universe.refresh_minutes * 60 or not self._universe:
+                try:
+                    self._universe, self._universe_at = self._universe_fn(), time.time()
+                    self._say(f"watchlist: {len(self._universe)} coins by 24h volume")
+                except Exception as e:
+                    self._say(f"watchlist refresh failed ({type(e).__name__}); using the {'last' if self._universe else 'backtested 25'} list")
+                    self._universe = self._universe or list(SYMBOLS)
+                    self._universe_at = time.time() - (self.s.universe.refresh_minutes * 60 - 300)      # retry in 5 minutes
+            base = list(self._universe)
+        else:
+            base = list(self.s.symbols)
+        extra = [p.coin for p in self.st.positions if p.active and p.coin not in base]
+        return base + extra
+
     # ---- one pass ----
     def cycle(self, now: datetime | None = None) -> dict:
         now = now or datetime.now(timezone.utc)
@@ -76,25 +103,37 @@ class Engine:
             self.st.halt = f"reconcile: {bad}"
             self._say(f"HALT {self.st.halt}")
         stats = dict(coins=0, errors=0, opened=0, closed=0)
-        for coin in self.s.symbols:
+        coins = self.coins()
+
+        def load(coin: str):
             try:
-                m15, h4 = self.fetch15(coin), self.fetch4h(coin)
+                return self.fetch15(coin), self.fetch4h(coin)
             except Exception as e:                              # one bad symbol must not stop the loop
-                stats["errors"] += 1
-                self._say(f"{coin}: data error {type(e).__name__}: {str(e)[:100]}")
-                continue
-            stats["coins"] += 1
-            self.marks[coin] = float(m15["close"].iloc[-1])
-            self._manage(coin, m15, stats)
-            if self._free(coin) and self.broker.supports(coin):
-                self._look_for_entry(coin, m15, h4, now, stats)
+                return e
+        with ThreadPoolExecutor(self.workers) as ex:            # network in parallel (the fetcher paces itself), decisions in order
+            loaded = ex.map(load, coins)
+            self._process(coins, loaded, now, stats)
+        self.coins_scanned = len(coins)
         halted = self.risk.check_drawdown(self.st)
         if halted:
             self._say(f"HALT {halted}")
         self.st.save()
         self.ledger.write(self.st, self.marks)
-        write_status(self.st.dir / "status.json", build_status(self.st, self.marks, self.mode, self.s.symbols))
+        write_status(self.st.dir / "status.json", build_status(self.st, self.marks, self.mode, coins))
         return stats
+
+    def _process(self, coins, loaded, now, stats) -> None:
+        for coin, got in zip(coins, loaded):
+            if isinstance(got, Exception):
+                stats["errors"] += 1
+                self._say(f"{coin}: data error {type(got).__name__}: {str(got)[:100]}")
+                continue
+            m15, h4 = got
+            stats["coins"] += 1
+            self.marks[coin] = float(m15["close"].iloc[-1])
+            self._manage(coin, m15, stats)
+            if self._free(coin) and self.broker.supports(coin):
+                self._look_for_entry(coin, m15, h4, now, stats)
 
     def _manage(self, coin: str, m15: pd.DataFrame, stats: dict) -> None:
         for pos in [p for p in self.st.positions if p.coin == coin and p.active]:

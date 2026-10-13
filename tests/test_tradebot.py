@@ -348,7 +348,7 @@ def test_live_reconcile_flags_unmanaged_exchange_positions(tmp_path):
 
 def test_default_settings_are_paper_and_live_is_off():
     s = load_settings(None)
-    assert s.live.enabled is False and len(s.symbols) == 25
+    assert s.live.enabled is False and s.symbols == "auto" and s.universe.top == 150
 
 
 def test_ledger_trade_event_matches_analyst_format():
@@ -458,3 +458,38 @@ def test_crossboard_trades_page_renders_and_escapes(tmp_path, monkeypatch):
     assert "&lt;b&gt;X&lt;/b&gt;" in page and "<b>X</b>" not in page and "Nothing open" not in page and "+0.50" in page
     assert "TRADEBOT_URL" in trades.render(None, "TRADEBOT_URL is not set on this service")
     assert "HALTED" in trades.render({**base, "halt": "drawdown"}, "worker unreachable: URLError")
+
+
+# ---- auto watchlist ----
+def test_auto_watchlist_adds_open_positions_and_survives_ticker_failure(tmp_path):
+    feed = Feed(candles([(100, 101, 99, 100)]))
+    s = Settings(symbols="auto", state_dir=str(tmp_path / "st"), kill_file=str(tmp_path / "KILL"), ledger_path=str(tmp_path / "l.jsonl"))
+    st = State.load(s.state_dir, 1000.0)
+    calls = []
+
+    def universe():
+        calls.append(1)
+        if len(calls) > 1:
+            raise OSError("ticker down")
+        return ["BTC", "ETH"]
+    e = Engine(s, st, feed.f15, feed.f4, universe=universe)
+    held = swing()
+    held.coin = "DOGE"
+    st.positions.append(held)
+    assert e.coins() == ["BTC", "ETH", "DOGE"]                      # coins with trades are always scanned, even off the list
+    e._universe_at = 0                                              # force a refresh: the ticker now fails, the last list is kept
+    assert e.coins() == ["BTC", "ETH", "DOGE"] and len(calls) == 2
+    cold = Engine(s, st, feed.f15, feed.f4, universe=lambda: (_ for _ in ()).throw(OSError("down")))
+    assert len(cold.coins()) >= 25                                  # cold start falls back to the 25 backtested coins
+
+
+def test_cycle_scans_the_whole_watchlist_and_reports_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(eng_mod, "swing_signal", lambda h4, coin, p: None)
+    s = Settings(symbols="auto", state_dir=str(tmp_path / "st"), kill_file=str(tmp_path / "KILL"), ledger_path=str(tmp_path / "l.jsonl"))
+    s.ladder.enabled = False
+    seen = []
+    feed = Feed(candles([(100, 101, 99, 100)]))
+    e = Engine(s, State.load(s.state_dir, 1000.0), lambda c: (seen.append(c), feed.m15)[1], feed.f4, universe=lambda: [f"C{i}" for i in range(40)])
+    stats = e.cycle((T0 + pd.Timedelta(minutes=1)).to_pydatetime())
+    assert stats["coins"] == 40 and sorted(seen) == sorted(f"C{i}" for i in range(40))
+    assert json.loads((e.st.dir / "status.json").read_text())["symbols"] == 40
