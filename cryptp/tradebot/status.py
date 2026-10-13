@@ -41,7 +41,7 @@ def build_status(st: State, marks: dict[str, float], mode: str, symbols: list[st
                         avg_r=round(sum(r) / len(r), 3) if r else None, total_r=round(sum(r), 2))
     return dict(updated=datetime.now(timezone.utc).isoformat(timespec="seconds"), mode=mode, symbols=len(symbols), equity=round(st.equity, 2),
                 start_equity=round(st.start_equity, 2), day_pnl=round(st.day_pnl, 2), cum_r=round(st.cum_r, 2), peak_r=round(st.peak_r, 2),
-                halt=st.halt or None, open=opened, stats=rs, recent=closed[-30:][::-1])
+                halt=st.halt or None, watchlist=list(symbols), open=opened, stats=rs, recent=closed[-30:][::-1])
 
 
 def write_status(path: Path, data: dict) -> None:
@@ -50,7 +50,8 @@ def write_status(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def make_handler(status_file: Path, token: str):
+def make_handler(status_file: Path, token: str, dash=None):
+    """`dash`, if given, is a callable returning (html, json_dict) for the live dashboard served at / and /api/dashboard."""
     class H(BaseHTTPRequestHandler):
         def _send(self, code: int, body: dict) -> None:
             raw = json.dumps(body).encode()
@@ -60,10 +61,26 @@ def make_handler(status_file: Path, token: str):
             self.end_headers()
             self.wfile.write(raw)
 
+        def _html(self, code: int, text: str) -> None:
+            raw = text.encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
         def do_GET(self):
             u = urlparse(self.path)
             if u.path == "/healthz":
                 return self._send(200, {"ok": True})
+            if dash and u.path in ("/", "/api/dashboard"):
+                if token and parse_qs(u.query).get("token", [""])[0] != token:
+                    return self._html(401, "token required: open /?token=...") if u.path == "/" else self._send(401, {"error": "token required"})
+                try:
+                    page, data = dash()
+                except Exception as e:
+                    return self._send(500, {"error": f"{type(e).__name__}: {str(e)[:120]}"})
+                return self._html(200, page) if u.path == "/" else self._send(200, data)
             if u.path == "/api/trades":
                 if token and parse_qs(u.query).get("token", [""])[0] != token:
                     return self._send(401, {"error": "token required"})
@@ -77,8 +94,8 @@ def make_handler(status_file: Path, token: str):
     return H
 
 
-def serve(status_file: Path, port: int, token: str = "") -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(status_file, token))
+def serve(status_file: Path, port: int, token: str = "", dash=None) -> ThreadingHTTPServer:
+    srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(status_file, token, dash))
     import threading
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv

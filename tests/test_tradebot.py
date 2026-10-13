@@ -493,3 +493,48 @@ def test_cycle_scans_the_whole_watchlist_and_reports_it(tmp_path, monkeypatch):
     stats = e.cycle((T0 + pd.Timedelta(minutes=1)).to_pydatetime())
     assert stats["coins"] == 40 and sorted(seen) == sorted(f"C{i}" for i in range(40))
     assert json.loads((e.st.dir / "status.json").read_text())["symbols"] == 40
+
+
+# ---- live dashboard served by the worker ----
+def test_dashboard_renders_and_serves(tmp_path):
+    import threading
+    import urllib.request
+    from cryptp.tradebot.dashboard import NewsCache, build_dashboard, render
+    from cryptp.tradebot.status import build_status, make_handler, write_status
+    from http.server import ThreadingHTTPServer
+
+    s = Settings(state_dir=str(tmp_path), kill_file=str(tmp_path / "KILL"), ledger_path=str(tmp_path / "none.jsonl"))
+    st = State.load(tmp_path, 1000.0)
+    write_status(tmp_path / "status.json", build_status(st, {}, "paper", ["BTC", "ETH"]))
+    rec = {"ts": "2026-10-13T10:00:00Z", "setup": {"id": "x", "symbol": "ETH/USDT:USDT", "strategy": "trend_pullback_swing", "side": "long"},
+           "context": {"blackout": False}, "decision": {"setup_id": "x", "action": "size_down", "size_multiplier": 0.5, "reasons": ["CPI <b>soon</b>"], "source": "model"}}
+    (tmp_path / "orchestrator.jsonl").write_text(json.dumps(rec) + "\n")
+
+    class FakeSvc:
+        def risk(self): return {"status": "CAUTION", "reason": "CPI in 2h", "resume_at": None, "next_event": None}
+        def get_context(self): return {"news": [{"headline": "BTC up"}], "degraded": False}
+    d = build_dashboard(s, NewsCache(FakeSvc()))
+    assert d["status"]["watchlist"] == ["BTC", "ETH"] and d["orchestrator"]["counts"] == {"size_down": 1} and d["news"]["status"] == "CAUTION"
+    page = render(d)
+    assert "CAUTION" in page and "Brainer" in page and "&lt;b&gt;soon" in page and "<b>soon" not in page and "ETH" in page
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(tmp_path / "status.json", "tok", lambda: (render(d), d)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert b"Paper trading monitor" in urllib.request.urlopen(base + "/?token=tok").read()
+        assert json.load(urllib.request.urlopen(base + "/api/dashboard?token=tok"))["limits"]["max_open_positions"] == 6
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(base + "/")
+    finally:
+        srv.shutdown()
+
+
+def test_dashboard_without_data(tmp_path):
+    from cryptp.tradebot.dashboard import NewsCache, build_dashboard, render
+
+    class Boom:
+        def risk(self): raise RuntimeError("down")
+    s = Settings(state_dir=str(tmp_path), kill_file=str(tmp_path / "KILL"), ledger_path=str(tmp_path / "none.jsonl"))
+    page = render(build_dashboard(s, NewsCache(Boom())))
+    assert "No cycle has finished" in page and "UNKNOWN" in page
