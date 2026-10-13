@@ -31,3 +31,7 @@ Basis: backtest +0.29R per trade over 4 years on 25 tokens, fees included; weak 
 5. After Railway redeploys, open `/api/telegram-test` on the dashboard URL (add `?token=...` if you set `DASHBOARD_TOKEN`). You should get a test message.
 
 Alerts: one message per new signal on a closed 4H candle (price, stop/invalidation, 5R target, TradingView link). The first scan after each restart only records what exists and sends nothing, so restarts don't spam you.
+
+## Day-trade tab (1H)
+`/daytrade` (link at the top of both pages) shows the 1H "break + RSI extreme + confirmation" rule from `grade1-strategy/daytrade/`: a 1H close beyond the prior 7-day high/low within 6 candles, RSI(14) beyond 70/30 on 1H and 4H (65/35 on the previous daily), and at least 2 of 3 of MACD histogram, KDJ J and Bollinger confirming. It is traded **with** the break: entry next 1H open, stop 1.0 ATR, 3R target, close after 48 hours. Backtest, 25 tokens, about 3 years, fees included: +0.17R per trade, +0.12R with 0.05% slippage per side, +0.07R at 0.1%. Modest, a 1 to 2 day hold, paper-trade first.
+Tabs: Signals, Setups (extreme RSI but fewer than 2 confirmations), Recent signals (72h, re-derived and settled with the backtest rules), All scanned. API: `/api/daytrade`. Telegram: one message per new 1H signal (the first scan after a restart sends nothing); `ALERT_DAY=0` turns it off. Env: `DAY_TOP` (default 60 perps by volume), `DAY_MINVOL` (default 5000000). No new Railway setup is needed; it runs in the same service.
