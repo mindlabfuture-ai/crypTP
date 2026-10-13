@@ -204,7 +204,7 @@ def _screener_d_service(cfg):
     sc = getattr(cfg, "screener_d", None)
     fixed = list(getattr(sc, "symbols", None) or [])
     universe = fixed or partial(fetch_universe, int(getattr(sc, "top", 150)), float(getattr(sc, "min_volume", 2_000_000)))
-    return ScreenerDService(lambda coin: fetch_mexc(coin, "Min15", 4000), lambda coin: fetch_mexc(coin, "Hour4", 1500),
+    return ScreenerDService(lambda coin: fetch_mexc(coin, "Min15", 3600), lambda coin: fetch_mexc(coin, "Hour4", 1500),
                             universe, getattr(sc, "cache_seconds", 900))
 
 
