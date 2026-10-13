@@ -74,3 +74,26 @@ screener_d:                # Sweep Reversal Ladder (candidate D) screener page (
   min_volume: 2000000      # ... with at least this much USDT 24h turnover
   cache_seconds: 900       # refresh at most this often (a stale page is served at once and refreshed in the background)
   # symbols: [ETH, SOL]    # optional: pin a fixed coin list (MEXC COIN_USDT) instead of the auto universe; the backtest used 25 coins (SYMBOLS in cryptp/candd.py)
+
+fundamentals:              # macro calendar + crypto headlines (/fundamentals, /api/fundamentals, /api/fundamentals/risk, `python -m cryptp fundamentals`); free, no API keys
+  currencies: ["USD"]      # only events in these currencies can open a no-trade window (crypto reacts mostly to USD data)
+  impacts: ["High"]        # Forex Factory impact levels that count: High | Medium
+  pre_minutes: 30          # no-trade window around an ordinary high-impact event: this long before ...
+  post_minutes: 60         # ... and this long after the release
+  major_pre_minutes: 60    # CPI, FOMC / Fed chair, NFP get a wider window
+  major_post_minutes: 120
+  caution_hours: 12        # CAUTION when a counted event is due within this many hours
+  news_hours: 6            # CAUTION when a severe crypto headline (hack, depeg, SEC action ...) is this recent
+  max_stale_hours: 12      # calendar older than this => status UNKNOWN (the caller decides to fail open or closed)
+  calendar_cache_seconds: 3600   # the source is rate limited: do not go lower
+  news_cache_seconds: 600
+
+analyst:                   # financial analyst (read-only): capital, exposure, PnL, fees/slippage/funding from the paper ledger (cryptp/analyst.py)
+  ledger: paper_ledger.jsonl             # or env CRYPTP_LEDGER; written by the trading agent, appended only
+  orchestrator_log: state/orchestrator.jsonl
+  maker_fee: 0.0002        # MEXC USDT-M perp regular tier: VERIFY against your account tier
+  taker_fee: 0.0006
+  slip_bps: 2.0            # assumed per taker leg when the ledger has no intended price
+  funding_8h: 0.0001       # assumed 0.01%/8h when funding is not logged
+  max_leverage: 3.0        # warn above this exposure / equity
+  max_open_risk_pct: 2.0   # warn above this summed risk-at-stop / equity

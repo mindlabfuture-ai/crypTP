@@ -68,6 +68,22 @@ week's extreme. Rules and backtest are in `cryptp/candd.py` and the project file
 `candidate_d_slope_sweep_choch_fvg.pine`. It is a screener for a paper-trade add-on, not an order generator: about +0.43R per trade on ~175 trades in ONE year of 15m data on 25 coins (untested on the wider list), an upper estimate
 because the slope filter was chosen after seeing that year. Set `DASHBOARD_TOKEN` to require `?token=...` here too. Optional `screener_d:` section in `config.yaml` (`symbols`, `cache_seconds`).
 
+## Fundamentals (macro calendar and crypto news)
+`/fundamentals` (HTML), `/api/fundamentals` (JSON), `/api/fundamentals/risk` (just the flag), or `python -m cryptp fundamentals [--json | --risk]`.
+Read-only. Free sources, **no API keys**: Forex Factory's public weekly calendar JSON (CPI, FOMC / Fed chair, NFP and the rest, with the site's
+impact levels; times converted to UTC) and public RSS feeds from CoinDesk, Cointelegraph and Decrypt. Calendar cached 1 hour (the source is rate
+limited; a stale copy is kept if a refresh fails), news 10 minutes. Guarded by `DASHBOARD_TOKEN` like the other pages.
+
+For the trading agent: `FundamentalsService.risk(now=None)` (in code) or `/api/fundamentals/risk` returns `status` = `BLOCK` (inside a
+no-trade window around a counted event: 30 min before to 60 after, 60 / 120 for CPI, FOMC / Fed chair, NFP), `CAUTION` (a counted event within
+12h, or a severe crypto headline in the last 6h), `CLEAR`, or `UNKNOWN` (no fresh calendar: `data_ok` is false and the caller picks fail-open or
+fail-closed). `no_trade` is true only for `BLOCK`; `resume_at`, `active_events`, `next_event` and `severe_news` say why. Windows and currencies
+are set under `fundamentals:` in `config.yaml`. It says when the market is likely to jump, not which way; the headline keyword filter is crude.
+The feed carries forecast and previous values but not the actual result.
+`get_context(symbol=None)` / `/api/fundamentals/context?symbol=SOL` / `fundamentals --context [SYMBOL]` returns the dict the orchestrator agent reads
+(`as_of, events[], news[], blackout, blackout_reason, degraded`, exactly the shape in docs/ORCHESTRATOR.md; events also carry currency, forecast, previous, tag, major). `blackout` is true only for `BLOCK`; `degraded` means
+the calendar is missing or stale, and then `blackout` is false, so the orchestrator must fail closed itself.
+
 ## Dumb Money filter (optional)
 `cryptp/dumbmoney.py` is a Python port of the signal logic of *Dumb Money Concepts* by theUltimator5
 (MPL 2.0, notice kept in the file). That script has no alerts, so it can't be fed in over a webhook; the
@@ -104,4 +120,11 @@ already near the line. Not an entry signal by itself: near the line is where the
    `python -m cryptp.cli alerts --test` sends a test message.
 
 ## Not built yet
-Claude analyst layer (news/sentiment narrative), persistent trade log, WebSocket feeds.
+Claude analyst layer (news/sentiment narrative; the fundamentals page only lists headlines), persistent trade log, WebSocket feeds.
+
+## Financial analyst (read-only)
+`cryptp/analyst.py` reports balance, equity, open exposure, realized/unrealized PnL (USDT and R) and fee / slippage / funding costs per trade and per
+strategy, from an append-only JSONL paper ledger (`CRYPTP_LEDGER`, default `paper_ledger.jsonl`; event format in the module docstring: `deposit`,
+`withdrawal`, `mark`, `trade`). It never places orders. `python -m cryptp analyst [--json]`, or `/analyst` and `/api/analyst` on the webhook server
+(same `DASHBOARD_TOKEN` as the dashboard). Costs missing from the ledger are estimated from the MEXC USDT-M fee schedule in `config.yaml`
+(`analyst:`; verify your tier) and flagged `estimated`. It also summarises `state/orchestrator.jsonl` decisions if present.

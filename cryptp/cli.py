@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import time
 
@@ -216,6 +217,30 @@ def cmd_screener_d(cfg, args):
     print(_json.dumps(rep, indent=2, default=str) if args.json else render_text(rep))
 
 
+def _fundamentals_service(cfg):
+    """Macro calendar (Forex Factory public JSON) + crypto RSS headlines. Free, no keys. Read-only; never touches the exchange."""
+    from .fundamentals import FundamentalsService
+
+    fc = getattr(cfg, "fundamentals", None)
+    g = lambda k, d: getattr(fc, k, d)
+    return FundamentalsService(calendar_ttl=g("calendar_cache_seconds", 3600), news_ttl=g("news_cache_seconds", 600),
+                               max_stale_hours=g("max_stale_hours", 12), currencies=tuple(g("currencies", ["USD"])),
+                               impacts=tuple(g("impacts", ["High"])), pre_min=g("pre_minutes", 30), post_min=g("post_minutes", 60),
+                               major_pre_min=g("major_pre_minutes", 60), major_post_min=g("major_post_minutes", 120),
+                               caution_hours=g("caution_hours", 12), news_hours=g("news_hours", 6))
+
+
+def cmd_fundamentals(cfg, args):
+    import json as _json
+
+    from .fundamentals import render_text
+
+    svc = _fundamentals_service(cfg)
+    print(_json.dumps(svc.get_context(args.context or None), indent=2, default=str) if args.context is not None else
+          _json.dumps(svc.risk(), indent=2, default=str) if args.risk else
+          _json.dumps(svc.get(), indent=2, default=str) if args.json else render_text(svc.get()))
+
+
 def cmd_dashboard(cfg, args):
     import json as _json
 
@@ -238,6 +263,23 @@ def _journal_service(cfg, db_path: str):
         return float(pub.fetch_funding_rate(sym)["fundingRate"])
     j = Journal(db_path)
     return j, JournalService(j, fd, fh, list(jc.tradable), list(cfg.dashboard.symbols), jc.bench, funding)
+
+
+def _analyst_fn(cfg):
+    from functools import partial
+
+    from .analyst import report_from_file
+    ac = getattr(cfg, "analyst", None)
+    opts = {k: v for k, v in vars(ac).items() if k in ("maker_fee", "taker_fee", "slip_bps", "funding_8h", "max_leverage", "max_open_risk_pct")} if ac else {}
+    return partial(report_from_file, os.environ.get("CRYPTP_LEDGER") or getattr(ac, "ledger", "paper_ledger.jsonl"), opts,
+                   orch_path=os.environ.get("CRYPTP_ORCH_LOG") or getattr(ac, "orchestrator_log", "state/orchestrator.jsonl"))
+
+
+def cmd_analyst(cfg, args):
+    """Read-only capital / PnL / cost report from the paper ledger."""
+    from .analyst import render_text
+    rep = _analyst_fn(cfg)()
+    print(json.dumps(rep, indent=2, default=str) if args.json else render_text(rep))
 
 
 def cmd_journal(cfg, args):
@@ -323,7 +365,8 @@ def cmd_webhook(cfg, args):
     if os.environ.get("JOURNAL_ENABLED", "no").lower() == "yes":
         journal, jsvc = _journal_service(cfg, os.environ.get("CRYPTP_DB") or "journal.db")
     app = create_app(agent, os.environ.get("TV_WEBHOOK_SECRET", ""), dash, os.environ.get("DASHBOARD_TOKEN", ""),
-                     journal, os.environ.get("JOURNAL_TOKEN", ""), jsvc, _screener_d_service(cfg))
+                     journal, os.environ.get("JOURNAL_TOKEN", ""), jsvc, _screener_d_service(cfg), _fundamentals_service(cfg),
+                     analyst=_analyst_fn(cfg))
 
     async def journal_loop(_app):
         task = None
@@ -371,6 +414,17 @@ def cmd_webhook(cfg, args):
     web.run_app(app, port=port)
 
 
+def cmd_orchestrate(cfg, args):
+    import json
+    from .orchestrator import Orchestrator, apply_decision
+    setups = json.load(open(args.setups))
+    ctx = json.load(open(args.context)) if args.context else None
+    o = Orchestrator(model=args.model, log_path=args.log)
+    for s in (setups if isinstance(setups, list) else [setups]):
+        d = o.review(s, ctx)
+        print(json.dumps({"decision": d.as_dict(), "sized_setup": apply_decision(s, d)}, indent=1))
+
+
 def main():
     p = argparse.ArgumentParser(prog="cryptp")
     p.add_argument("--config", default="config.yaml")
@@ -410,6 +464,10 @@ def main():
     db = sub.add_parser("dashboard")
     db.add_argument("--csv-dir", help="read DIR/{COIN}_1d.csv instead of fetching from the exchange")
     db.add_argument("--json", action="store_true")
+    fu = sub.add_parser("fundamentals", help="macro calendar (CPI, FOMC, NFP...) + crypto headlines + no-trade risk flag")
+    fu.add_argument("--json", action="store_true")
+    fu.add_argument("--risk", action="store_true", help="print only the risk flag the trading agent reads")
+    fu.add_argument("--context", nargs="?", const="", metavar="SYMBOL", help="print the news-context dict the orchestrator reads (optionally for one symbol)")
     sc = sub.add_parser("screener-d", help="Sweep Reversal Ladder (candidate D) screener (weekly sweep + CHoCH + FVG ladder, 4H bias + 200 EMA slope)")
     sc.add_argument("--json", action="store_true")
     w = sub.add_parser("webhook")
@@ -419,14 +477,21 @@ def main():
     jn.add_argument("--tick", action="store_true", help="propose today's candidates (after 00:05 UTC) and update outcomes")
     jn.add_argument("--decide", nargs=2, metavar=("ID", "approve|skip"))
     jn.add_argument("--note", default="")
+    an = sub.add_parser("analyst", help="capital, exposure, PnL and costs from the paper ledger (read-only)")
+    an.add_argument("--json", action="store_true")
     al = sub.add_parser("alerts", help="Telegram alerts for coins near their 200-day average")
     al.add_argument("--chat-ids", action="store_true", help="list chats that messaged your bot (to find TELEGRAM_CHAT_ID)")
     al.add_argument("--test", action="store_true", help="send a test message")
     al.add_argument("--tick", action="store_true", help="run today's check once")
     al.add_argument("--db", default="alerts.db")
+    oc = sub.add_parser("orchestrate", help="Opus reviews setups against news context (paper only; needs ANTHROPIC_API_KEY)")
+    oc.add_argument("--setups", required=True, help="JSON file: one setup or a list")
+    oc.add_argument("--context", help="JSON file with the news agent's context")
+    oc.add_argument("--model", default=None)
+    oc.add_argument("--log", default="state/orchestrator.jsonl")
     args = p.parse_args()
     cfg = load_config(args.config)
-    {"scan": cmd_scan, "analyze": cmd_analyze, "run": cmd_run, "webhook": cmd_webhook, "backtest": cmd_backtest, "popular": cmd_popular, "trend": cmd_trend, "dashboard": cmd_dashboard, "screener-d": cmd_screener_d, "journal": cmd_journal, "alerts": cmd_alerts}[args.cmd](cfg, args)
+    {"scan": cmd_scan, "analyze": cmd_analyze, "run": cmd_run, "webhook": cmd_webhook, "backtest": cmd_backtest, "popular": cmd_popular, "trend": cmd_trend, "dashboard": cmd_dashboard, "screener-d": cmd_screener_d, "fundamentals": cmd_fundamentals, "journal": cmd_journal, "alerts": cmd_alerts, "orchestrate": cmd_orchestrate, "analyst": cmd_analyst}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":
