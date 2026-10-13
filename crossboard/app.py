@@ -3,6 +3,7 @@
 Background thread scans the top perps by 24h volume every REFRESH_MIN minutes (closed 4H candles only) and serves
   GET /            the dashboard page
   GET /api/data    JSON snapshot
+  GET /daytrade    1H day-trade tab (daytrade.py), JSON at /api/daytrade
   GET /healthz     liveness
 Telegram alerts (optional): set TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID; a message is sent for each NEW signal (ALERT_ARMED=1 also alerts new armed setups; ALERT_WATCH, on by default, sends one watchlist message for tokens within WATCH_HOURS (24) of crossing or that crossed in the last day).
 Env: TOP (default 150), MINVOL (USDT 24h volume, default 2000000), REFRESH_MIN (15), DASHBOARD_TOKEN (optional, then ?token=... is required),
@@ -13,6 +14,7 @@ from datetime import datetime, timezone
 import numpy as np, pandas as pd
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
+import daytrade
 
 BASE = "https://contract.mexc.com/api/v1/contract"
 TOP = int(os.getenv("TOP", "150")); MINVOL = float(os.getenv("MINVOL", "2000000")); REFRESH = int(os.getenv("REFRESH_MIN", "15")) * 60
@@ -145,6 +147,7 @@ def loop():
 
 app = FastAPI(title="crossboard")
 threading.Thread(target=loop, daemon=True).start()
+daytrade.start(get, tg, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
 
 def check(request: Request):
     if TOKEN and request.query_params.get("token") != TOKEN: raise HTTPException(401, "token required")
@@ -161,6 +164,14 @@ def telegram_test(request: Request):
 @app.get("/api/data")
 def data(request: Request):
     check(request); return JSONResponse({k: v for k, v in STATE.items() if k != "tg_error"} | {"telegram": bool(TG_TOKEN and TG_CHAT)})
+
+@app.get("/api/daytrade")
+def api_daytrade(request: Request):
+    check(request); return JSONResponse(daytrade.STATE | {"telegram": bool(TG_TOKEN and TG_CHAT)})
+
+@app.get("/daytrade")
+def daytrade_page(request: Request):
+    check(request); return FileResponse(os.path.join(os.path.dirname(__file__), "static", "daytrade.html"))
 
 @app.get("/")
 def index(request: Request):

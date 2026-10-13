@@ -24,12 +24,13 @@ tr:last-child td{border-bottom:0}
 .empty{padding:28px;text-align:center;color:var(--muted)}
 .note{color:var(--muted);font-size:12px;margin-top:14px}
 .warn{background:#fff4d6;color:#6b4e00;border-radius:8px;padding:8px 12px;margin:12px 0;font-size:13px}
-a{color:var(--accent)}
+a{color:var(--accent)}.nav{margin:4px 0 6px;font-size:13px;color:var(--muted)}
 </style>
 </head>
 <body>
 <main>
 <h1>Crossboard</h1>
+<nav class="nav"><b>4H swing</b> · <a id="goday" href="/daytrade">1H day trade</a></nav>
 <div class="sub" id="meta">loading…</div>
 <div class="bar" id="tabs"></div>
 <div class="card"><table><thead id="head"></thead><tbody id="body"></tbody></table><div id="empty" class="empty" hidden></div></div>
@@ -71,6 +72,7 @@ async function load(){
   if(data.rows.length||data.updated)render();
  }catch(e){document.getElementById('meta').textContent=String(e.message||e)}
 }
+if(tok)document.getElementById('goday').href='/daytrade?token='+encodeURIComponent(tok);
 load();setInterval(load,60000);
 </script>
 </body>
