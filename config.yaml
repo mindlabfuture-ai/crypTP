@@ -69,7 +69,7 @@ journal:                   # paper-forward journal for docs/RS_PULLBACK_PREREG.m
   bench: "BTC/USDT:USDT"   # relative strength is measured against BTC; breadth uses dashboard.symbols
   # JOURNAL_TOKEN must be set to approve/skip from the web page (/journal?jtoken=...); otherwise use `cryptp journal --decide`
 
-screener_d:                # candidate D screener page (/screener-d, /api/screener-d) and `python -m cryptp screener-d`; MEXC public 15m / 4H candles
+screener_d:                # Sweep Reversal Ladder (candidate D) screener page (/screener-d, /api/screener-d) and `python -m cryptp screener-d`; MEXC public 15m / 4H candles
   top: 150                 # auto universe: top N MEXC USDT perps by 24h volume (stock/commodity perps skipped)
   min_volume: 2000000      # ... with at least this much USDT 24h turnover
   cache_seconds: 900       # refresh at most this often (a stale page is served at once and refreshed in the background)

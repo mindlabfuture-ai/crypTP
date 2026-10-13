@@ -4,7 +4,7 @@ Background thread scans the top perps by 24h volume every REFRESH_MIN minutes (c
   GET /            the dashboard page
   GET /api/data    JSON snapshot
   GET /daytrade    1H day-trade tab (daytrade.py), JSON at /api/daytrade
-  GET /screener-d  candidate D tab (candd.py: weekly sweep + CHoCH + 15m FVG ladder, 4H bias + 200 EMA slope), JSON at /api/screener-d
+  GET /screener-d  Sweep Reversal Ladder tab (candidate D, candd.py: weekly sweep + CHoCH + 15m FVG ladder, 4H bias + 200 EMA slope), JSON at /api/screener-d
   GET /healthz     liveness
 Telegram alerts (optional): set TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID; a message is sent for each NEW signal (ALERT_ARMED=1 also alerts new armed setups; ALERT_WATCH, on by default, sends one watchlist message for tokens within WATCH_HOURS (24) of crossing or that crossed in the last day).
 Env: TOP (default 150), MINVOL (USDT 24h volume, default 2000000), REFRESH_MIN (15), DASHBOARD_TOKEN (optional, then ?token=... is required),
@@ -182,7 +182,7 @@ def api_screener_d(request: Request):
 def screener_d_page(request: Request):
     check(request)
     q = ("?token=" + html.escape(request.query_params["token"], quote=True)) if TOKEN else ""
-    nav = f'<div style="margin-bottom:10px;font-size:14px"><a href="/{q}">4H swing</a> · <a href="/daytrade{q}">1H day trade</a> · <b>Candidate D</b></div>'
+    nav = f'<div style="margin-bottom:10px;font-size:14px"><a href="/{q}">Trend Pullback Swing</a> · <a href="/daytrade{q}">1H day trade</a> · <b>Sweep Reversal Ladder</b></div>'
     return HTMLResponse(candd.render_html(SCREEN_D.get(), nav=nav))
 
 @app.get("/daytrade")

@@ -87,8 +87,8 @@ def test_evaluate_runs_on_random_walk_and_renders():
     assert row["state"] in candd.ORDER and row["bias"] in ("LONG", "SHORT")
     rep = candd.build_report([row, dict(coin="ERR", state="ERROR", error="boom <b>", bias=None, close=None)])
     page = candd.render_html(rep)
-    assert "ABC&lt;&gt;" in page and "<b>" not in page.split("boom")[1][:6] and "Candidate D screener" in page
-    assert "Candidate D screener" in candd.render_text(rep)
+    assert "ABC&lt;&gt;" in page and "<b>" not in page.split("boom")[1][:6] and "Sweep Reversal Ladder screener" in page
+    assert "Sweep Reversal Ladder screener" in candd.render_text(rep)
 
 
 def test_service_isolates_a_failing_symbol_and_caches():
@@ -118,7 +118,7 @@ def test_route_serves_page_and_json_and_honours_the_token():
         async with TestClient(TestServer(app)) as cl:
             assert (await cl.get("/screener-d")).status == 403
             r = await cl.get("/screener-d?token=tok")
-            assert r.status == 200 and "Candidate D screener" in await r.text()
+            assert r.status == 200 and "Sweep Reversal Ladder screener" in await r.text()
             j = await (await cl.get("/api/screener-d?token=tok")).json()
             assert j["rows"][0]["coin"] == "ETH"
         app2 = create_app(object(), "secret")

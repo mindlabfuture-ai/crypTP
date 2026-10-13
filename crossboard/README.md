@@ -2,9 +2,9 @@
 
 Dashboard for the 4H "100/200 EMA cross, then pull back to the 20 EMA" rule on MEXC USDT perpetuals. Screening and paper-trading aid only; it places no orders.
 
-A third page, **Candidate D** (`/screener-d`, JSON `/api/screener-d`), screens the same top-by-volume list with the candidate D rules (weekly sweep + CHoCH + 15m FVG ladder, 4H bias + 200 EMA slope; about +0.43R per trade on ~175 trades in one year of 25 coins, an upper estimate). Its logic lives in `candd.py`, a vendored copy of `cryptp/candd.py` (a test fails if the two differ: copy `cryptp/candd.py` over it after changing either). It reuses `TOP`, `MINVOL`, `REFRESH_MIN` and `DASHBOARD_TOKEN`; the first scan after a deploy takes about 40 seconds.
+A third page, **Sweep Reversal Ladder** (candidate D, `/screener-d`, JSON `/api/screener-d`), screens the same top-by-volume list with the candidate D rules (weekly sweep + CHoCH + 15m FVG ladder, 4H bias + 200 EMA slope; about +0.43R per trade on ~175 trades in one year of 25 coins, an upper estimate). Its logic lives in `candd.py`, a vendored copy of `cryptp/candd.py` (a test fails if the two differ: copy `cryptp/candd.py` over it after changing either). It reuses `TOP`, `MINVOL`, `REFRESH_MIN` and `DASHBOARD_TOKEN`; the first scan after a deploy takes about 40 seconds.
 
-Tabs: **Signals** (rule met on the last closed 4H candle), **Armed** (cross within 20 days and price at the 20 EMA, waiting for the 3-candle breakout), **About to cross** (100 EMA within 1% of the 200 and closing), **Just crossed** (last 20 days), **All**. Closed 4H candles only. Stock and commodity perps are skipped. Signals whose 5R target would be below zero are skipped.
+The swing tabs below are the **Trend Pullback Swing** rule (candidate A). Tabs: **Signals** (rule met on the last closed 4H candle), **Armed** (cross within 20 days and price at the 20 EMA, waiting for the 3-candle breakout), **About to cross** (100 EMA within 1% of the 200 and closing), **Just crossed** (last 20 days), **All**. Closed 4H candles only. Stock and commodity perps are skipped. Signals whose 5R target would be below zero are skipped.
 
 ## Run locally
 ```

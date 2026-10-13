@@ -1,4 +1,4 @@
-"""Candidate D screener: candidate C (weekly sweep + CHoCH + FVG ladder, 4H 100/200 bias) plus a 4H 200 EMA slope filter.
+"""Sweep Reversal Ladder (SRL, candidate D) screener: candidate C (weekly sweep + CHoCH + FVG ladder, 4H 100/200 bias) plus a 4H 200 EMA slope filter.
 
 Closed candles only (15m for the trigger, 4H for the bias and slope). Paper-trade screener, not a signal service: the backtest behind it is
 one year of 15m data on 25 MEXC perpetuals (see grade1-strategy/revised-4h-fast-entry-fvg.md in the project files) and is regime dependent.
@@ -369,7 +369,7 @@ def _pct(v) -> str:
 
 
 def render_text(rep: dict) -> str:
-    lines = [f"Candidate D screener (closed 15m / 4H candles)  {rep['generated_at']}",
+    lines = [f"Sweep Reversal Ladder screener (closed 15m / 4H candles)  {rep['generated_at']}",
              "  ".join(f"{k} {v}" for k, v in rep["counts"].items()), ""]
     for r in rep["rows"]:
         base = f"{r['coin']:<6}{(r.get('bias') or '-'):<6}{r['state']:<9}{_px(r.get('close')):>12}"
@@ -437,8 +437,8 @@ def render_html(rep: dict, nav: str = "") -> str:
         table = (f'<h2>Nothing to do ({len(rest)})</h2><div class="tablewrap"><table><thead><tr><th>Coin</th><th>Bias</th><th>State</th><th>Last close</th>'
                  f'<th>To week level</th><th>Note</th></tr></thead><tbody>{trs}</tbody></table></div>')
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<meta http-equiv="refresh" content="120"><title>Candidate D Screener</title><style>{_CSS}</style></head><body><main>{nav}'
-            f'<h1>Candidate D screener</h1><div class="sub">Weekly sweep + CHoCH + FVG ladder, in the 4H 100/200 bias direction, with the 4H 200 EMA sloping the same way. Closed 15m and 4H candles only. Built {e(rep["generated_at"])}</div>'
+            f'<meta http-equiv="refresh" content="120"><title>Sweep Reversal Ladder Screener</title><style>{_CSS}</style></head><body><main>{nav}'
+            f'<h1>Sweep Reversal Ladder screener</h1><div class="sub">Weekly sweep + CHoCH + FVG ladder, in the 4H 100/200 bias direction, with the 4H 200 EMA sloping the same way. Closed 15m and 4H candles only. Built {e(rep["generated_at"])}</div>'
             f'<div class="counts">{pills}</div><div class="grid">{"".join(card(r) for r in live)}</div>{table}'
             f'<div class="limits"><b>Read this first</b><ul>{"".join(f"<li>{e(t)}</li>" for t in rep["limits"])}</ul></div>'
             f'<footer>Not financial advice. JSON: /api/screener-d</footer></main></body></html>')
