@@ -193,13 +193,18 @@ def _dashboard_service(cfg, ex=None, csv_dir=None):
 
 
 def _screener_d_service(cfg):
-    """Candidate D screener: MEXC public 15m / 4H candles (closed only). Never touches the trading agent's exchange."""
-    from .candd import SYMBOLS, ScreenerDService, fetch_mexc
+    """Candidate D screener: MEXC public 15m / 4H candles (closed only). Never touches the trading agent's exchange.
+
+    Default universe: top `top` MEXC USDT perps by 24h volume (like the crossboard); `symbols:` in config pins a fixed list instead."""
+    from functools import partial
+
+    from .candd import ScreenerDService, fetch_mexc, fetch_universe
 
     sc = getattr(cfg, "screener_d", None)
-    symbols = list(getattr(sc, "symbols", None) or SYMBOLS)
+    fixed = list(getattr(sc, "symbols", None) or [])
+    universe = fixed or partial(fetch_universe, int(getattr(sc, "top", 150)), float(getattr(sc, "min_volume", 2_000_000)))
     return ScreenerDService(lambda coin: fetch_mexc(coin, "Min15", 4000), lambda coin: fetch_mexc(coin, "Hour4", 1500),
-                            symbols, getattr(sc, "cache_seconds", 120))
+                            universe, getattr(sc, "cache_seconds", 900))
 
 
 def cmd_screener_d(cfg, args):
