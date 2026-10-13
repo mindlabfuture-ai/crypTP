@@ -141,7 +141,7 @@ class Orchestrator:
 
     def _user_prompt(self, setup: dict, context: dict, state: dict | None) -> str:
         payload = {"setup": setup, "news_context": context, "portfolio_state": state or {}, "now_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))}
-        return "Review this setup.\n<data>\n" + json.dumps(payload, indent=1, default=str) + "\n</data>"
+        return "Review this setup, then call record_decision.\n<data>\n" + json.dumps(payload, indent=1, default=str) + "\n</data>"
 
     # --- main entry ----------------------------------------------------------
     def review(self, setup: dict, context: dict | None, state: dict | None = None) -> Decision:
@@ -151,7 +151,7 @@ class Orchestrator:
             try:
                 resp = self.client.messages.create(
                     model=self.model, max_tokens=self.max_tokens, system=SYSTEM_PROMPT,
-                    tools=[DECISION_TOOL], tool_choice={"type": "tool", "name": "record_decision"},
+                    tools=[DECISION_TOOL], tool_choice={"type": "auto"},   # newer models reject forced tool_choice; the prompt demands the tool call
                     messages=[{"role": "user", "content": self._user_prompt(setup, context, state)}])
                 usage = {"input_tokens": getattr(resp.usage, "input_tokens", None), "output_tokens": getattr(resp.usage, "output_tokens", None)}
                 block = next((b for b in resp.content if getattr(b, "type", "") == "tool_use" and b.name == "record_decision"), None)
