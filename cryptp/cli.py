@@ -193,7 +193,7 @@ def _dashboard_service(cfg, ex=None, csv_dir=None):
 
 
 def _screener_d_service(cfg):
-    """Candidate D screener: MEXC public 15m / 4H candles (closed only). Never touches the trading agent's exchange.
+    """Sweep Reversal Ladder (candidate D) screener: MEXC public 15m / 4H candles (closed only). Never touches the trading agent's exchange.
 
     Default universe: top `top` MEXC USDT perps by 24h volume (like the crossboard); `symbols:` in config pins a fixed list instead."""
     from functools import partial
@@ -410,7 +410,7 @@ def main():
     db = sub.add_parser("dashboard")
     db.add_argument("--csv-dir", help="read DIR/{COIN}_1d.csv instead of fetching from the exchange")
     db.add_argument("--json", action="store_true")
-    sc = sub.add_parser("screener-d", help="candidate D screener (weekly sweep + CHoCH + FVG ladder, 4H bias + 200 EMA slope)")
+    sc = sub.add_parser("screener-d", help="Sweep Reversal Ladder (candidate D) screener (weekly sweep + CHoCH + FVG ladder, 4H bias + 200 EMA slope)")
     sc.add_argument("--json", action="store_true")
     w = sub.add_parser("webhook")
     w.add_argument("--live", action="store_true")

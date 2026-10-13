@@ -87,8 +87,8 @@ def test_evaluate_runs_on_random_walk_and_renders():
     assert row["state"] in candd.ORDER and row["bias"] in ("LONG", "SHORT")
     rep = candd.build_report([row, dict(coin="ERR", state="ERROR", error="boom <b>", bias=None, close=None)])
     page = candd.render_html(rep)
-    assert "ABC&lt;&gt;" in page and "<b>" not in page.split("boom")[1][:6] and "Candidate D screener" in page
-    assert "Candidate D screener" in candd.render_text(rep)
+    assert "ABC&lt;&gt;" in page and "<b>" not in page.split("boom")[1][:6] and "Sweep Reversal Ladder screener" in page
+    assert "Sweep Reversal Ladder screener" in candd.render_text(rep)
 
 
 def test_service_isolates_a_failing_symbol_and_caches():
@@ -118,7 +118,7 @@ def test_route_serves_page_and_json_and_honours_the_token():
         async with TestClient(TestServer(app)) as cl:
             assert (await cl.get("/screener-d")).status == 403
             r = await cl.get("/screener-d?token=tok")
-            assert r.status == 200 and "Candidate D screener" in await r.text()
+            assert r.status == 200 and "Sweep Reversal Ladder screener" in await r.text()
             j = await (await cl.get("/api/screener-d?token=tok")).json()
             assert j["rows"][0]["coin"] == "ETH"
         app2 = create_app(object(), "secret")
@@ -214,3 +214,20 @@ def test_page_lists_idle_coins_in_a_compact_table():
     rep = candd.build_report([dict(coin="AAA", state="IDLE", bias="LONG", close=1.0, dist_pct=12.3), dict(coin="BBB", state="NO_SLOPE", bias="SHORT", close=2.0)])
     page = candd.render_html(rep)
     assert "Nothing to do (2)" in page and "<td>AAA</td>" in page and "+12.3%" in page and 'class="card"' not in page
+
+
+def test_fetch_retries_a_dropped_connection(monkeypatch):
+    import io
+    import json as _json
+
+    calls = {"n": 0}
+
+    def flaky(*a, **k):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise OSError("EOF occurred in violation of protocol")
+        return io.BytesIO(_json.dumps({"data": {"ok": 1}}).encode())
+
+    monkeypatch.setattr(candd.urllib.request, "urlopen", flaky)
+    monkeypatch.setattr(candd.time, "sleep", lambda s: None)
+    assert candd._get_json("http://x")["data"] == {"ok": 1} and calls["n"] == 3

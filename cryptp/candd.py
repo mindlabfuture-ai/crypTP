@@ -1,4 +1,4 @@
-"""Candidate D screener: candidate C (weekly sweep + CHoCH + FVG ladder, 4H 100/200 bias) plus a 4H 200 EMA slope filter.
+"""Sweep Reversal Ladder (SRL, candidate D) screener: candidate C (weekly sweep + CHoCH + FVG ladder, 4H 100/200 bias) plus a 4H 200 EMA slope filter.
 
 Closed candles only (15m for the trigger, 4H for the bias and slope). Paper-trade screener, not a signal service: the backtest behind it is
 one year of 15m data on 25 MEXC perpetuals (see grade1-strategy/revised-4h-fast-entry-fvg.md in the project files) and is regime dependent.
@@ -249,12 +249,23 @@ def evaluate(m15: pd.DataFrame, h4: pd.DataFrame, coin: str) -> dict:
 _URL = "https://contract.mexc.com/api/v1/contract/kline/{coin}_USDT?interval={iv}&start={s}&end={e}"
 
 
+def _get_json(url: str, tries: int = 3):
+    """GET + parse with a short retry: a 150-coin scan sees the occasional dropped connection."""
+    for attempt in range(tries):
+        try:
+            return json.load(urllib.request.urlopen(url, timeout=30))
+        except Exception:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.5 * (attempt + 1))
+
+
 def fetch_mexc(coin: str, interval: str, bars: int, now: float | None = None) -> pd.DataFrame:
     step = {"Min15": 900, "Hour4": 14400}[interval]
     now = int(now or time.time())
     end, rows = now, []
     while sum(len(r) for r in rows) < bars:
-        d = json.load(urllib.request.urlopen(_URL.format(coin=coin, iv=interval, s=end - step * 1900, e=end), timeout=30))["data"]
+        d = _get_json(_URL.format(coin=coin, iv=interval, s=end - step * 1900, e=end))["data"]
         if not d or not d["time"]:
             break
         rows.append(pd.DataFrame({"t": d["time"], "open": d["open"], "high": d["high"], "low": d["low"], "close": d["close"]}))
@@ -266,7 +277,7 @@ def fetch_mexc(coin: str, interval: str, bars: int, now: float | None = None) ->
     return df[["ts", "open", "high", "low", "close"]]
 
 
-NONCRYPTO = {"USOIL", "UKOIL", "BR", "COPPER", "SILVER", "GOLD", "XAU", "XAG", "PLATINUM", "PALLADIUM", "NATGAS", "EWY", "KORU", "SOXL", "SOXS", "TQQQ", "SQQQ", "SPY", "QQQ", "DRAM", "US"}
+NONCRYPTO = {"USOIL", "UKOIL", "BR", "COPPER", "SILVER", "GOLD", "XAU", "XAG", "PLATINUM", "PALLADIUM", "NATGAS", "EWY", "KORU", "SOXL", "SOXS", "TQQQ", "SQQQ", "SPY", "QQQ", "DRAM", "US", "US30"}
 
 
 def fetch_universe(top: int = 150, min_vol: float = 2_000_000, nocrypto=NONCRYPTO) -> list[str]:
@@ -290,6 +301,7 @@ class ScreenerDService:
         self._symbols = symbols if callable(symbols) else list(symbols or SYMBOLS)
         self.cache_seconds, self.workers = cache_seconds, workers
         self._cache, self._at, self._lock, self._refreshing = None, 0.0, threading.Lock(), False
+        self._first = threading.Lock()                        # only one caller runs the very first scan; the others wait for it
 
     def _scan(self) -> dict:
         symbols = list(self._symbols() if callable(self._symbols) else self._symbols)
@@ -323,11 +335,14 @@ class ScreenerDService:
                     self._refreshing = True
                     threading.Thread(target=self._refresh, daemon=True).start()
                 return cache
-            self._refreshing = True
-        rep = self._scan()                                    # nothing to serve yet: wait for the first scan
-        with self._lock:
-            self._cache, self._at, self._refreshing = rep, time.time(), False
-        return rep
+        with self._first:
+            with self._lock:
+                if self._cache is not None:                   # another caller finished the first scan while we waited
+                    return self._cache
+            rep = self._scan()                                # nothing to serve yet: wait for the first scan
+            with self._lock:
+                self._cache, self._at = rep, time.time()
+            return rep
 
 
 ACTIONABLE = {"OPEN", "LADDER", "ARMED", "SWEPT", "NEAR"}
@@ -354,7 +369,7 @@ def _pct(v) -> str:
 
 
 def render_text(rep: dict) -> str:
-    lines = [f"Candidate D screener (closed 15m / 4H candles)  {rep['generated_at']}",
+    lines = [f"Sweep Reversal Ladder screener (closed 15m / 4H candles)  {rep['generated_at']}",
              "  ".join(f"{k} {v}" for k, v in rep["counts"].items()), ""]
     for r in rep["rows"]:
         base = f"{r['coin']:<6}{(r.get('bias') or '-'):<6}{r['state']:<9}{_px(r.get('close')):>12}"
@@ -384,7 +399,8 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:8px 0 0;font-
 """
 
 
-def render_html(rep: dict) -> str:
+def render_html(rep: dict, nav: str = "") -> str:
+    """`nav` is trusted HTML placed above the title (used by the crossboard to link its tabs)."""
     e = html.escape
 
     def card(r: dict) -> str:
@@ -421,8 +437,8 @@ def render_html(rep: dict) -> str:
         table = (f'<h2>Nothing to do ({len(rest)})</h2><div class="tablewrap"><table><thead><tr><th>Coin</th><th>Bias</th><th>State</th><th>Last close</th>'
                  f'<th>To week level</th><th>Note</th></tr></thead><tbody>{trs}</tbody></table></div>')
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<meta http-equiv="refresh" content="120"><title>Candidate D Screener</title><style>{_CSS}</style></head><body><main>'
-            f'<h1>Candidate D screener</h1><div class="sub">Weekly sweep + CHoCH + FVG ladder, in the 4H 100/200 bias direction, with the 4H 200 EMA sloping the same way. Closed 15m and 4H candles only. Built {e(rep["generated_at"])}</div>'
+            f'<meta http-equiv="refresh" content="120"><title>Sweep Reversal Ladder Screener</title><style>{_CSS}</style></head><body><main>{nav}'
+            f'<h1>Sweep Reversal Ladder screener</h1><div class="sub">Weekly sweep + CHoCH + FVG ladder, in the 4H 100/200 bias direction, with the 4H 200 EMA sloping the same way. Closed 15m and 4H candles only. Built {e(rep["generated_at"])}</div>'
             f'<div class="counts">{pills}</div><div class="grid">{"".join(card(r) for r in live)}</div>{table}'
             f'<div class="limits"><b>Read this first</b><ul>{"".join(f"<li>{e(t)}</li>" for t in rep["limits"])}</ul></div>'
             f'<footer>Not financial advice. JSON: /api/screener-d</footer></main></body></html>')
