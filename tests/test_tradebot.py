@@ -406,3 +406,55 @@ def test_engine_skips_coins_the_venue_does_not_list(tmp_path, monkeypatch):
     e, _ = make_engine(tmp_path, Feed(candles([(100, 101, 99, 100)])), broker=NoCoin())
     e.cycle((T0 + pd.Timedelta(minutes=1)).to_pydatetime())
     assert e.st.positions == []
+
+
+# ---- status snapshot, worker endpoint, crossboard page ----
+import sys  # noqa: E402
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
+
+from cryptp.tradebot import status as status_mod  # noqa: E402
+
+
+def test_status_snapshot_has_open_r_and_stats(tmp_path, monkeypatch):
+    monkeypatch.setattr(eng_mod, "swing_signal", lambda h4, coin, p: sig())
+    feed = Feed(candles([(100, 100.5, 99.5, 100), (100, 101, 99.5, 101)], start=T0 - BAR))
+    e, _ = make_engine(tmp_path, feed)
+    e.cycle((T0 + pd.Timedelta(minutes=1)).to_pydatetime())
+    e.cycle((T0 + pd.Timedelta(minutes=2)).to_pydatetime())
+    d = json.loads((e.st.dir / "status.json").read_text())
+    o = d["open"][0]
+    assert o["coin"] == "X" and o["status"] == "open" and o["r_now"] == pytest.approx(0.5) and d["equity"] == 1000.0
+    assert d["stats"]["all"]["trades"] == 0 and d["mode"] == "paper"
+
+
+def test_worker_endpoint_requires_the_token_and_serves_status(tmp_path):
+    f = tmp_path / "status.json"
+    srv = status_mod.serve(f, 0, token="s3cret")
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert json.load(urllib.request.urlopen(url + "/healthz"))["ok"]
+        with pytest.raises(urllib.error.HTTPError) as ex:
+            urllib.request.urlopen(url + "/api/trades?token=wrong")
+        assert ex.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as ex:
+            urllib.request.urlopen(url + "/api/trades?token=s3cret")
+        assert ex.value.code == 503                                   # no cycle yet
+        f.write_text(json.dumps({"equity": 1}))
+        assert json.load(urllib.request.urlopen(url + "/api/trades?token=s3cret")) == {"equity": 1}
+    finally:
+        srv.shutdown()
+
+
+def test_crossboard_trades_page_renders_and_escapes(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(__import__("pathlib").Path(__file__).resolve().parent.parent / "crossboard"))
+    sys.modules.pop("trades", None)
+    import trades
+    base = dict(updated="2026-10-13T15:00:00+00:00", mode="paper", symbols=25, equity=1002.5, start_equity=1000, day_pnl=2.5, cum_r=1.2, peak_r=1.2, halt=None,
+                stats={k: dict(trades=0, win_pct=None, avg_r=None, total_r=0) for k in ("swing", "ladder", "all")}, recent=[],
+                open=[dict(name="Trend Pullback Swing", coin="<b>X</b>", side="long", status="open", entry=100, planned_entry=100, mark=101, stop=98, target=110,
+                           risk_pct=0.2, r_now=0.5, filled=None)])
+    page = trades.render(base, None, nav="")
+    assert "&lt;b&gt;X&lt;/b&gt;" in page and "<b>X</b>" not in page and "Nothing open" not in page and "+0.50" in page
+    assert "TRADEBOT_URL" in trades.render(None, "TRADEBOT_URL is not set on this service")
+    assert "HALTED" in trades.render({**base, "halt": "drawdown"}, "worker unreachable: URLError")

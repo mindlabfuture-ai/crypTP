@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -57,6 +58,7 @@ def main(argv=None) -> None:
                     help="paper (default, simulated only) | bybit-demo (orders on Bybit Demo Trading, needs BYBIT_DEMO_API_KEY/SECRET) | "
                          "mexc (REAL orders; also needs live.enabled, CRYPTP_LIVE=yes, MEXC_API_KEY/SECRET)")
     ap.add_argument("--live", action="store_true", help="alias for --venue mexc")
+    ap.add_argument("--serve", action="store_true", help="also serve /api/trades and /healthz on $PORT (Railway worker); TRADEBOT_TOKEN requires ?token=")
     a = ap.parse_args(argv)
     if a.live:
         a.venue = "mexc"
@@ -72,6 +74,12 @@ def main(argv=None) -> None:
         return
     eng = build_engine(a, s)
     mode = {"paper": "paper", "bybit-demo": "BYBIT DEMO", "mexc": "LIVE MEXC"}[a.venue]
+    eng.mode = mode.lower()
+    if a.serve:
+        from .status import serve
+        port = int(os.getenv("PORT", "8080"))
+        serve(Path(s.state_dir) / "status.json", port, os.getenv("TRADEBOT_TOKEN", ""))
+        eng.st.log(f"serving /api/trades on port {port}" + (" (token required)" if os.getenv("TRADEBOT_TOKEN") else ""))
     eng.st.log(f"tradebot {mode}: {len(s.symbols)} coins, swing {s.swing.enabled}, ladder {s.ladder.enabled}, equity {eng.st.equity:,.2f}")
     while True:
         stats = eng.cycle(datetime.now(timezone.utc))

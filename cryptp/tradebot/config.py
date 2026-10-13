@@ -1,6 +1,7 @@
 """Agent settings. Defaults are the strategy specs and conservative risk limits; override in tradebot.yaml."""
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 
@@ -95,4 +96,6 @@ def load_settings(path: str | None = None) -> Settings:
         _fill(s, yaml.safe_load(p.read_text()) or {})
     elif path:
         raise FileNotFoundError(path)
+    if os.getenv("TRADEBOT_STATE_DIR"):               # a mounted volume on Railway
+        s.state_dir = os.environ["TRADEBOT_STATE_DIR"]
     return s

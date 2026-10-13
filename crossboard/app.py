@@ -5,6 +5,7 @@ Background thread scans the top perps by 24h volume every REFRESH_MIN minutes (c
   GET /api/data    JSON snapshot
   GET /daytrade    1H day-trade tab (daytrade.py), JSON at /api/daytrade
   GET /screener-d  Sweep Reversal Ladder tab (candidate D, candd.py: weekly sweep + CHoCH + 15m FVG ladder, 4H bias + 200 EMA slope), JSON at /api/screener-d
+  GET /trades      paper-trading page (open trades and R from the tradebot worker: env TRADEBOT_URL, TRADEBOT_TOKEN), JSON at /api/trades
   GET /healthz     liveness
 Telegram alerts (optional): set TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID; a message is sent for each NEW signal (ALERT_ARMED=1 also alerts new armed setups; ALERT_WATCH, on by default, sends one watchlist message for tokens within WATCH_HOURS (24) of crossing or that crossed in the last day).
 Env: TOP (default 150), MINVOL (USDT 24h volume, default 2000000), REFRESH_MIN (15), DASHBOARD_TOKEN (optional, then ?token=... is required),
@@ -15,7 +16,7 @@ from datetime import datetime, timezone
 import numpy as np, pandas as pd
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-import candd, daytrade
+import candd, daytrade, trades
 
 BASE = "https://contract.mexc.com/api/v1/contract"
 TOP = int(os.getenv("TOP", "150")); MINVOL = float(os.getenv("MINVOL", "2000000")); REFRESH = int(os.getenv("REFRESH_MIN", "15")) * 60
@@ -185,9 +186,20 @@ def api_screener_d(request: Request):
 def screener_d_page(request: Request):
     check(request)
     q = ("?token=" + html.escape(request.query_params["token"], quote=True)) if TOKEN else ""
-    nav = f'<div style="margin-bottom:10px;font-size:14px"><a href="/{q}">Trend Pullback Swing</a> · <a href="/daytrade{q}">1H day trade</a> · <b>Sweep Reversal Ladder</b></div>'
+    nav = f'<div style="margin-bottom:10px;font-size:14px"><a href="/{q}">Trend Pullback Swing</a> · <a href="/daytrade{q}">1H day trade</a> · <b>Sweep Reversal Ladder</b> · <a href="/trades{q}">Paper trading</a></div>'
     rep = SCREEN_D.get(block=False)
     return HTMLResponse(candd.render_scanning(SCREEN_D.progress, nav) if rep is None else candd.render_html(rep, nav=nav))
+
+@app.get("/api/trades")
+def api_trades(request: Request):
+    check(request); data, err = trades.fetch(); return JSONResponse({"data": data, "error": err})
+
+@app.get("/trades")
+def trades_page(request: Request):
+    check(request)
+    q = ("?token=" + html.escape(request.query_params["token"], quote=True)) if TOKEN else ""
+    nav = f'<div style="margin-bottom:10px;font-size:14px"><a href="/{q}">Trend Pullback Swing</a> · <a href="/daytrade{q}">1H day trade</a> · <a href="/screener-d{q}">Sweep Reversal Ladder</a> · <b>Paper trading</b></div>'
+    data, err = trades.fetch(); return HTMLResponse(trades.render(data, err, nav=nav))
 
 @app.get("/daytrade")
 def daytrade_page(request: Request):
