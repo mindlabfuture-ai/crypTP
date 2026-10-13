@@ -4,17 +4,18 @@ Background thread scans the top perps by 24h volume every REFRESH_MIN minutes (c
   GET /            the dashboard page
   GET /api/data    JSON snapshot
   GET /daytrade    1H day-trade tab (daytrade.py), JSON at /api/daytrade
+  GET /screener-d  candidate D tab (candd.py: weekly sweep + CHoCH + 15m FVG ladder, 4H bias + 200 EMA slope), JSON at /api/screener-d
   GET /healthz     liveness
 Telegram alerts (optional): set TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID; a message is sent for each NEW signal (ALERT_ARMED=1 also alerts new armed setups; ALERT_WATCH, on by default, sends one watchlist message for tokens within WATCH_HOURS (24) of crossing or that crossed in the last day).
 Env: TOP (default 150), MINVOL (USDT 24h volume, default 2000000), REFRESH_MIN (15), DASHBOARD_TOKEN (optional, then ?token=... is required),
      INCLUDE_NONCRYPTO=1 to keep stock/commodity perps.
 Screening and paper-trading aid only: no orders are placed. Backtest basis: docs in the repo's grade1-strategy notes (+0.29R/trade over 4 years, 25 tokens, fees included)."""
-import json, os, threading, time, urllib.request
+import functools, html, json, os, threading, time, urllib.request
 from datetime import datetime, timezone
 import numpy as np, pandas as pd
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
-import daytrade
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+import candd, daytrade
 
 BASE = "https://contract.mexc.com/api/v1/contract"
 TOP = int(os.getenv("TOP", "150")); MINVOL = float(os.getenv("MINVOL", "2000000")); REFRESH = int(os.getenv("REFRESH_MIN", "15")) * 60
@@ -148,6 +149,10 @@ def loop():
 app = FastAPI(title="crossboard")
 threading.Thread(target=loop, daemon=True).start()
 daytrade.start(get, tg, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
+# candidate D tab: same universe rule as the swing tab (top TOP perps by volume), 15m + 4H candles, refreshed in the background
+SCREEN_D = candd.ScreenerDService(lambda c: candd.fetch_mexc(c, "Min15", 4000), lambda c: candd.fetch_mexc(c, "Hour4", 1500),
+                                  functools.partial(candd.fetch_universe, TOP, MINVOL, set() if KEEP_NONCRYPTO else candd.NONCRYPTO), REFRESH)
+threading.Thread(target=SCREEN_D.get, daemon=True).start()          # warm the cache so the first visit is not a 40 second wait
 
 def check(request: Request):
     if TOKEN and request.query_params.get("token") != TOKEN: raise HTTPException(401, "token required")
@@ -168,6 +173,17 @@ def data(request: Request):
 @app.get("/api/daytrade")
 def api_daytrade(request: Request):
     check(request); return JSONResponse(daytrade.STATE | {"telegram": bool(TG_TOKEN and TG_CHAT)})
+
+@app.get("/api/screener-d")
+def api_screener_d(request: Request):
+    check(request); return JSONResponse(json.loads(json.dumps(SCREEN_D.get(), default=str)))
+
+@app.get("/screener-d")
+def screener_d_page(request: Request):
+    check(request)
+    q = ("?token=" + html.escape(request.query_params["token"], quote=True)) if TOKEN else ""
+    nav = f'<div style="margin-bottom:10px;font-size:14px"><a href="/{q}">4H swing</a> · <a href="/daytrade{q}">1H day trade</a> · <b>Candidate D</b></div>'
+    return HTMLResponse(candd.render_html(SCREEN_D.get(), nav=nav))
 
 @app.get("/daytrade")
 def daytrade_page(request: Request):

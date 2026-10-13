@@ -214,3 +214,20 @@ def test_page_lists_idle_coins_in_a_compact_table():
     rep = candd.build_report([dict(coin="AAA", state="IDLE", bias="LONG", close=1.0, dist_pct=12.3), dict(coin="BBB", state="NO_SLOPE", bias="SHORT", close=2.0)])
     page = candd.render_html(rep)
     assert "Nothing to do (2)" in page and "<td>AAA</td>" in page and "+12.3%" in page and 'class="card"' not in page
+
+
+def test_fetch_retries_a_dropped_connection(monkeypatch):
+    import io
+    import json as _json
+
+    calls = {"n": 0}
+
+    def flaky(*a, **k):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise OSError("EOF occurred in violation of protocol")
+        return io.BytesIO(_json.dumps({"data": {"ok": 1}}).encode())
+
+    monkeypatch.setattr(candd.urllib.request, "urlopen", flaky)
+    monkeypatch.setattr(candd.time, "sleep", lambda s: None)
+    assert candd._get_json("http://x")["data"] == {"ok": 1} and calls["n"] == 3
