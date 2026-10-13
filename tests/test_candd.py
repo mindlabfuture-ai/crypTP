@@ -169,3 +169,48 @@ def test_old_screener_c_url_redirects():
             r = await cl.get("/screener-c?token=tok", allow_redirects=False)
             assert r.status == 302 and r.headers["Location"] == "/screener-d?token=tok"
     asyncio.run(go())
+
+
+def test_universe_is_top_by_volume_without_stock_or_commodity_perps(monkeypatch):
+    import io
+    import json as _json
+
+    data = {"data": [
+        {"symbol": "BTC_USDT", "amount24": 9e9}, {"symbol": "ETH_USDT", "amount24": 5e9}, {"symbol": "TSLASTOCK_USDT", "amount24": 8e9},
+        {"symbol": "GOLD_USDT", "amount24": 7e9}, {"symbol": "TINY_USDT", "amount24": 1e3}, {"symbol": "SOL_USDC", "amount24": 6e9},
+        {"symbol": "XRP_USDT", "amount24": 3e9}, {"symbol": "ADA_USDT", "amount24": 2.5e6}]}
+    monkeypatch.setattr(candd.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(_json.dumps(data).encode()))
+    assert candd.fetch_universe(top=3, min_vol=2e6) == ["BTC", "ETH", "XRP"]
+    assert candd.fetch_universe(top=10, min_vol=2e6) == ["BTC", "ETH", "XRP", "ADA"]
+
+
+def test_stale_cache_is_served_at_once_and_refreshed_in_the_background():
+    import threading
+    import time as _t
+
+    m = walk(6000, seed=9, step=0.006)
+    gate, calls = threading.Event(), {"n": 0}
+
+    def f15(coin):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            gate.wait(5)                                        # the refresh scan is slow
+        return m
+
+    svc = candd.ScreenerDService(f15, lambda coin: h4_from(m), lambda: ["A"], cache_seconds=0)
+    first = svc.get()                                           # nothing cached yet: waits for the scan
+    t0 = _t.time()
+    second = svc.get()                                          # stale: returned immediately, refresh runs behind it
+    assert second is first and _t.time() - t0 < 1
+    gate.set()
+    for _ in range(100):
+        if svc.get() is not first:
+            break
+        _t.sleep(0.05)
+    assert svc.get() is not first
+
+
+def test_page_lists_idle_coins_in_a_compact_table():
+    rep = candd.build_report([dict(coin="AAA", state="IDLE", bias="LONG", close=1.0, dist_pct=12.3), dict(coin="BBB", state="NO_SLOPE", bias="SHORT", close=2.0)])
+    page = candd.render_html(rep)
+    assert "Nothing to do (2)" in page and "<td>AAA</td>" in page and "+12.3%" in page and 'class="card"' not in page

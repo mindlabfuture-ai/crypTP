@@ -70,5 +70,7 @@ journal:                   # paper-forward journal for docs/RS_PULLBACK_PREREG.m
   # JOURNAL_TOKEN must be set to approve/skip from the web page (/journal?jtoken=...); otherwise use `cryptp journal --decide`
 
 screener_d:                # candidate D screener page (/screener-d, /api/screener-d) and `python -m cryptp screener-d`; MEXC public 15m / 4H candles
-  cache_seconds: 120       # refresh at most this often
-  # symbols: [...]         # optional: MEXC perpetual coins (COIN_USDT); default is the 25-coin backtest list in cryptp/candd.py
+  top: 150                 # auto universe: top N MEXC USDT perps by 24h volume (stock/commodity perps skipped)
+  min_volume: 2000000      # ... with at least this much USDT 24h turnover
+  cache_seconds: 900       # refresh at most this often (a stale page is served at once and refreshed in the background)
+  # symbols: [ETH, SOL]    # optional: pin a fixed coin list (MEXC COIN_USDT) instead of the auto universe; the backtest used 25 coins (SYMBOLS in cryptp/candd.py)

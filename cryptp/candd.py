@@ -41,6 +41,7 @@ LIMITS = [
     "Backtest (project files, revised-4h-fast-entry-fvg.md): about +0.43R per trade on ~175 trades at 3R, after fees and 0.05% slippage per side, "
     "+0.43R in each half of ONE year of 15m data (MEXC perpetuals), max drawdown about 10R. One year is one market regime.",
     "The slope filter was chosen after a 128-variant grid on that same year, so the figure is an upper estimate. Per-token samples are 1-12 trades; trades across tokens are correlated.",
+    "The backtest covers only the 25 coins in SYMBOLS. On the wider auto list (top coins by volume) the rules are untested: smaller and newer coins can behave differently.",
     "Paper trade only. The original 4H rule stays the main paper-trade rule; this is an add-on candidate.",
 ]
 
@@ -265,27 +266,71 @@ def fetch_mexc(coin: str, interval: str, bars: int, now: float | None = None) ->
     return df[["ts", "open", "high", "low", "close"]]
 
 
+NONCRYPTO = {"USOIL", "UKOIL", "BR", "COPPER", "SILVER", "GOLD", "XAU", "XAG", "PLATINUM", "PALLADIUM", "NATGAS", "EWY", "KORU", "SOXL", "SOXS", "TQQQ", "SQQQ", "SPY", "QQQ", "DRAM", "US"}
+
+
+def fetch_universe(top: int = 150, min_vol: float = 2_000_000, nocrypto=NONCRYPTO) -> list[str]:
+    """Top `top` MEXC USDT perpetuals by 24h turnover (>= min_vol USDT), stock/commodity perps skipped. Same rule as the crossboard."""
+    tk = json.load(urllib.request.urlopen("https://contract.mexc.com/api/v1/contract/ticker", timeout=30))["data"]
+    tk = [x for x in tk if str(x.get("symbol", "")).endswith("_USDT") and float(x.get("amount24") or 0) >= min_vol]
+    coins = [(x["symbol"][:-5], float(x["amount24"])) for x in tk]
+    coins = [(c, v) for c, v in coins if c and not c.endswith("STOCK") and c not in nocrypto]
+    coins.sort(key=lambda cv: -cv[1])
+    return [c for c, _ in coins[:top]]
+
+
 class ScreenerDService:
-    def __init__(self, fetch15, fetch4h, symbols=None, cache_seconds: int = 120):
+    """`symbols` is a fixed list or a callable returning the coin list (re-evaluated on every refresh).
+
+    The first call waits for a full scan. After that a stale cache is served at once and refreshed in the background, so the page never
+    blocks for the length of a 150-coin scan."""
+
+    def __init__(self, fetch15, fetch4h, symbols=None, cache_seconds: int = 120, workers: int = 6):
         self.fetch15, self.fetch4h = fetch15, fetch4h
-        self.symbols, self.cache_seconds = list(symbols or SYMBOLS), cache_seconds
-        self._cache, self._at, self._lock = None, 0.0, threading.Lock()
+        self._symbols = symbols if callable(symbols) else list(symbols or SYMBOLS)
+        self.cache_seconds, self.workers = cache_seconds, workers
+        self._cache, self._at, self._lock, self._refreshing = None, 0.0, threading.Lock(), False
+
+    def _scan(self) -> dict:
+        symbols = list(self._symbols() if callable(self._symbols) else self._symbols)
+
+        def one(coin: str) -> dict:
+            try:
+                return evaluate(self.fetch15(coin), self.fetch4h(coin), coin)
+            except Exception as e:                            # one bad symbol must not blank the page
+                return dict(coin=coin, state="ERROR", error=f"{type(e).__name__}: {str(e)[:120]}", bias=None, close=None)
+        with ThreadPoolExecutor(self.workers) as ex:
+            rows = list(ex.map(one, symbols))
+        return build_report(rows)
+
+    def _refresh(self) -> None:
+        try:
+            rep = self._scan()
+            with self._lock:
+                self._cache, self._at = rep, time.time()
+        except Exception:                                     # e.g. the ticker list failed: keep serving the last good report
+            pass
+        finally:
+            self._refreshing = False
 
     def get(self) -> dict:
         with self._lock:
-            if self._cache is not None and time.time() - self._at < self.cache_seconds:
-                return self._cache
-            def one(coin: str) -> dict:
-                try:
-                    return evaluate(self.fetch15(coin), self.fetch4h(coin), coin)
-                except Exception as e:                        # one bad symbol must not blank the page
-                    return dict(coin=coin, state="ERROR", error=f"{type(e).__name__}: {str(e)[:120]}", bias=None, close=None)
-            with ThreadPoolExecutor(5) as ex:
-                rows = list(ex.map(one, self.symbols))
-            self._cache, self._at = build_report(rows), time.time()
-            return self._cache
+            cache, age = self._cache, time.time() - self._at
+            if cache is not None and age < self.cache_seconds:
+                return cache
+            if cache is not None:                             # stale: serve it now, refresh in the background
+                if not self._refreshing:
+                    self._refreshing = True
+                    threading.Thread(target=self._refresh, daemon=True).start()
+                return cache
+            self._refreshing = True
+        rep = self._scan()                                    # nothing to serve yet: wait for the first scan
+        with self._lock:
+            self._cache, self._at, self._refreshing = rep, time.time(), False
+        return rep
 
 
+ACTIONABLE = {"OPEN", "LADDER", "ARMED", "SWEPT", "NEAR"}
 ORDER = {"OPEN": 0, "LADDER": 1, "ARMED": 2, "SWEPT": 3, "NEAR": 4, "IDLE": 5, "NO_SLOPE": 6, "INSUFFICIENT_HISTORY": 7, "ERROR": 8}
 
 
@@ -302,6 +347,10 @@ def _px(v) -> str:
     if v is None:
         return "-"
     return f"{v:,.5f}" if abs(v) < 1 else f"{v:,.4f}" if abs(v) < 10 else f"{v:,.2f}"
+
+
+def _pct(v) -> str:
+    return "" if v is None else f"{v:+.1f}%"
 
 
 def render_text(rep: dict) -> str:
@@ -331,7 +380,7 @@ main{max-width:1040px;margin:0 auto;padding:20px 16px 40px}h1{font-size:20px;mar
 .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.coin{font-weight:650;font-size:17px}.chip{font-size:12px;font-weight:650;padding:2px 10px;border-radius:99px;background:var(--line);color:var(--mute)}
 .LONG{background:var(--longbg);color:var(--long)}.SHORT{background:var(--shortbg);color:var(--short)}.OPEN,.LADDER{background:var(--flatbg);color:var(--flat)}
 dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:8px 0 0;font-size:13px}dt{color:var(--mute)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
-.limits{margin-top:24px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;font-size:13px;color:var(--mute)}footer{margin-top:16px;color:var(--mute);font-size:12px}
+.limits{margin-top:24px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;font-size:13px;color:var(--mute)}h2{font-size:16px;margin:24px 0 8px}.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px;background:var(--card);border:1px solid var(--line);border-radius:12px}th,td{padding:6px 10px;text-align:left;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}th{color:var(--mute);font-weight:500}footer{margin-top:16px;color:var(--mute);font-size:12px}
 """
 
 
@@ -363,9 +412,17 @@ def render_html(rep: dict) -> str:
                 f'<div class="sub" style="margin:4px 0 0">last 15m close {e(_px(r.get("close")))}</div>'
                 f'<dl>{"".join(f"<dt>{e(k)}</dt><dd>{e(v)}</dd>" for k, v in rows)}</dl></section>')
     pills = "".join(f'<span class="pill">{e(k)} {v}</span>' for k, v in rep["counts"].items())
+    live = [r for r in rep["rows"] if r["state"] in ACTIONABLE]
+    rest = [r for r in rep["rows"] if r["state"] not in ACTIONABLE]
+    table = ""
+    if rest:
+        trs = "".join(f'<tr><td>{e(r["coin"])}</td><td>{e(r.get("bias") or "-")}</td><td>{e(r["state"].replace("_", " "))}</td><td>{e(_px(r.get("close")))}</td>'
+                      f'<td>{e(_pct(r.get("dist_pct")))}</td><td>{e(r.get("error", ""))}</td></tr>' for r in rest)
+        table = (f'<h2>Nothing to do ({len(rest)})</h2><div class="tablewrap"><table><thead><tr><th>Coin</th><th>Bias</th><th>State</th><th>Last close</th>'
+                 f'<th>To week level</th><th>Note</th></tr></thead><tbody>{trs}</tbody></table></div>')
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<meta http-equiv="refresh" content="120"><title>Candidate D Screener</title><style>{_CSS}</style></head><body><main>'
             f'<h1>Candidate D screener</h1><div class="sub">Weekly sweep + CHoCH + FVG ladder, in the 4H 100/200 bias direction, with the 4H 200 EMA sloping the same way. Closed 15m and 4H candles only. Built {e(rep["generated_at"])}</div>'
-            f'<div class="counts">{pills}</div><div class="grid">{"".join(card(r) for r in rep["rows"])}</div>'
+            f'<div class="counts">{pills}</div><div class="grid">{"".join(card(r) for r in live)}</div>{table}'
             f'<div class="limits"><b>Read this first</b><ul>{"".join(f"<li>{e(t)}</li>" for t in rep["limits"])}</ul></div>'
             f'<footer>Not financial advice. JSON: /api/screener-d</footer></main></body></html>')
