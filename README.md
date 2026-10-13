@@ -56,6 +56,15 @@ state, move since the flip, distance to the line, 30-day slope of the average, f
 never testnet). Cached 10 minutes. Set env `DASHBOARD_TOKEN` to require `?token=...`. It is a trend state, not a forecast: see
 `docs/TREND_PREREG.md` and `docs/FUNDING_PREREG.md` for what the backtests did and did not show.
 
+## Candidate C screener (paper trading)
+`/screener-c` (HTML) and `/api/screener-c` (JSON) on the running service, or `python -m cryptp screener-c [--json]`. One row per coin from CLOSED MEXC perpetual
+candles (15m for the trigger, 4H for the bias; public data, no keys, cached 2 minutes): 4H 100/200 bias, then the candidate C stages: previous-week sweep
+(SWEPT, waiting for a CHoCH), CHoCH done and waiting for a displacement FVG (ARMED), FVG ladder placed with levels, stop and 3R target (LADDER), ladder partly or
+fully filled (OPEN), otherwise NEAR / IDLE with the distance to the previous week's extreme. Rules and backtest are in `cryptp/candc.py` and the project file
+`grade1-strategy/revised-4h-fast-entry-fvg.md`; the TradingView version is `candidate_c_sweep_choch_fvg.pine`. It is a screener for a paper-trade add-on, not an
+order generator: about +0.16R per trade in ONE year of 15m data, an upper estimate. Set `DASHBOARD_TOKEN` to require `?token=...` here too. Optional
+`screener_c:` section in `config.yaml` (`symbols`, `cache_seconds`).
+
 ## Dumb Money filter (optional)
 `cryptp/dumbmoney.py` is a Python port of the signal logic of *Dumb Money Concepts* by theUltimator5
 (MPL 2.0, notice kept in the file). That script has no alerts, so it can't be fed in over a webhook; the

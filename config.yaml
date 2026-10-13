@@ -68,3 +68,7 @@ journal:                   # paper-forward journal for docs/RS_PULLBACK_PREREG.m
   tradable: ["ETH/USDT:USDT", "SOL/USDT:USDT", "ADA/USDT:USDT", "SUI/USDT:USDT", "SEI/USDT:USDT"]
   bench: "BTC/USDT:USDT"   # relative strength is measured against BTC; breadth uses dashboard.symbols
   # JOURNAL_TOKEN must be set to approve/skip from the web page (/journal?jtoken=...); otherwise use `cryptp journal --decide`
+
+screener_c:                # candidate C screener page (/screener-c, /api/screener-c) and `python -m cryptp screener-c`; MEXC public 15m / 4H candles
+  cache_seconds: 120       # refresh at most this often
+  # symbols: [...]         # optional: MEXC perpetual coins (COIN_USDT); default is the 25-coin backtest list in cryptp/candc.py
