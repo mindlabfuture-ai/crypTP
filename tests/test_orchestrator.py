@@ -74,3 +74,12 @@ def test_smoke_fixtures_pass_rule_gate(tmp_path):
     c = FakeClient({"action": "size_down", "size_multiplier": 0.5, "reasons": ["CPI in 3h"]})
     d = orch(tmp_path, c).review(SMOKE_SETUP, smoke_context())
     assert d.source == "model" and c.calls
+
+
+def test_workspace_header_from_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", "wrkspc_123")
+    c = Orchestrator(log_path=tmp_path / "o.jsonl").client
+    assert c._custom_headers.get("anthropic-workspace-id") == "wrkspc_123"
+    monkeypatch.delenv("ANTHROPIC_WORKSPACE_ID")
+    assert "anthropic-workspace-id" not in Orchestrator(log_path=tmp_path / "o.jsonl").client._custom_headers
