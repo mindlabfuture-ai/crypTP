@@ -34,6 +34,7 @@ class NullBroker:
     def on_update(self, pos: Pos) -> None: ...
     def on_close(self, pos: Pos) -> None: ...
     def reconcile(self, positions: list[Pos]) -> str | None: return None
+    def supports(self, coin: str) -> bool: return True
 
 
 class Engine:
@@ -83,7 +84,7 @@ class Engine:
             stats["coins"] += 1
             self.marks[coin] = float(m15["close"].iloc[-1])
             self._manage(coin, m15, stats)
-            if self._free(coin):
+            if self._free(coin) and self.broker.supports(coin):
                 self._look_for_entry(coin, m15, h4, now, stats)
         halted = self.risk.check_drawdown(self.st)
         if halted:

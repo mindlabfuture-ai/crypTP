@@ -358,3 +358,51 @@ def test_ledger_trade_event_matches_analyst_format():
     for k in ("id", "strategy", "symbol", "side", "qty", "entry_ts", "entry_px", "stop_px", "exit_ts", "exit_px", "fee_entry", "fee_exit"):
         assert k in ev
     assert ev["exit_liquidity"] == "maker" and ev["fee_entry"] + ev["fee_exit"] == pytest.approx(p.fees_usd)
+
+
+# ---- Bybit demo venue ----
+from cryptp.tradebot.live import BybitDemoBroker  # noqa: E402
+
+DEMO_ENV = {"BYBIT_DEMO_API_KEY": "k", "BYBIT_DEMO_API_SECRET": "s"}
+
+
+class DemoEx(FakeEx):
+    urls = {"api": {"private": "https://api-demo.{hostname}"}}
+    markets = {"X/USDT:USDT": {}}
+
+    def fetch_open_orders(self, sym): return []                      # Bybit keeps the stop on the position, not as a resting order
+
+    def fetch_positions(self, syms=None):
+        return [{"symbol": "X/USDT:USDT", "contracts": 0.5, "side": "long", "stopLossPrice": 98.0}] if self.orders else []
+
+
+def test_bybit_demo_gates_and_mainnet_refusal(tmp_path):
+    s = live_settings(tmp_path, enabled=False)                     # live.enabled/CRYPTP_LIVE are MEXC real-money gates, not needed here
+    with pytest.raises(LiveDisabled, match="--venue bybit-demo"):
+        BybitDemoBroker(s, armed=False, exchange=DemoEx(), env=DEMO_ENV)
+    with pytest.raises(LiveDisabled, match="BYBIT_DEMO"):
+        BybitDemoBroker(s, armed=True, exchange=DemoEx(), env={"BYBIT_API_KEY": "mainnet", "BYBIT_API_SECRET": "x"})
+    mainnet = DemoEx()
+    mainnet.urls = {"api": {"private": "https://api.{hostname}"}}
+    with pytest.raises(LiveDisabled, match="not pointed at Bybit Demo"):
+        BybitDemoBroker(s, armed=True, exchange=mainnet, env=DEMO_ENV)
+
+
+def test_bybit_demo_uses_stoploss_param_and_sees_the_stop_on_the_position(tmp_path):
+    ex = DemoEx()
+    b = BybitDemoBroker(live_settings(tmp_path, enabled=False), armed=True, exchange=ex, env=DEMO_ENV)
+    assert b.supports("X") and not b.supports("DOGE")
+    p = swing()
+    p.qty, p.ref_price = 0.4, 100.0
+    b.on_new(p)
+    assert ex.orders[0][5] == {"stopLoss": 98.0} and not (tmp_path / "KILL").exists()
+
+
+def test_engine_skips_coins_the_venue_does_not_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(eng_mod, "swing_signal", lambda h4, coin, p: sig())
+
+    class NoCoin(eng_mod.NullBroker):
+        def supports(self, coin): return False
+    e, _ = make_engine(tmp_path, Feed(candles([(100, 101, 99, 100)])), broker=NoCoin())
+    e.cycle((T0 + pd.Timedelta(minutes=1)).to_pydatetime())
+    assert e.st.positions == []

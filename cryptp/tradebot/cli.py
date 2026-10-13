@@ -17,9 +17,12 @@ def build_engine(a, s) -> Engine:
     st = State.load(s.state_dir, s.equity)
     md = MarketData()
     broker = None
-    if a.live:
+    if a.venue == "mexc":
         from .live import LiveBroker
         broker = LiveBroker(s, armed=True)
+    elif a.venue == "bybit-demo":
+        from .live import BybitDemoBroker
+        broker = BybitDemoBroker(s, armed=True)
     return Engine(s, st, md.m15, md.h4, broker=broker)
 
 
@@ -50,8 +53,13 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="python -m cryptp.tradebot", description=__doc__)
     ap.add_argument("cmd", choices=["run", "once", "status", "resume"])
     ap.add_argument("--config", default=None, help="settings file (default tradebot.yaml if present)")
-    ap.add_argument("--live", action="store_true", help="send REAL orders to MEXC (also needs live.enabled, CRYPTP_LIVE=yes, MEXC_API_KEY/SECRET)")
+    ap.add_argument("--venue", choices=["paper", "bybit-demo", "mexc"], default="paper",
+                    help="paper (default, simulated only) | bybit-demo (orders on Bybit Demo Trading, needs BYBIT_DEMO_API_KEY/SECRET) | "
+                         "mexc (REAL orders; also needs live.enabled, CRYPTP_LIVE=yes, MEXC_API_KEY/SECRET)")
+    ap.add_argument("--live", action="store_true", help="alias for --venue mexc")
     a = ap.parse_args(argv)
+    if a.live:
+        a.venue = "mexc"
     s = load_settings(a.config)
     if a.cmd == "status":
         print(status(s))
@@ -63,7 +71,7 @@ def main(argv=None) -> None:
         print("halt cleared; drawdown peak reset to the current cumulative R")
         return
     eng = build_engine(a, s)
-    mode = "LIVE" if a.live else "paper"
+    mode = {"paper": "paper", "bybit-demo": "BYBIT DEMO", "mexc": "LIVE MEXC"}[a.venue]
     eng.st.log(f"tradebot {mode}: {len(s.symbols)} coins, swing {s.swing.enabled}, ladder {s.ladder.enabled}, equity {eng.st.equity:,.2f}")
     while True:
         stats = eng.cycle(datetime.now(timezone.utc))
