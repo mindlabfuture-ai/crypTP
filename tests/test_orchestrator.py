@@ -29,7 +29,7 @@ def test_model_size_down_clamped_and_logged(tmp_path):
     d = orch(tmp_path, c).review(SETUP, CTX)
     assert d.action == "size_down" and d.size_multiplier == 0.9
     assert c.calls[0]["model"] == "claude-opus-5-5"
-    assert c.calls[0]["tool_choice"]["name"] == "record_decision"
+    assert c.calls[0]["tool_choice"] == {"type": "auto"} and c.calls[0]["tools"][0]["name"] == "record_decision"
     rec = json.loads((tmp_path / "o.jsonl").read_text().splitlines()[0])
     assert rec["decision"]["reasons"] == ["CPI tomorrow"] and rec["usage"]["input_tokens"] == 10
 
