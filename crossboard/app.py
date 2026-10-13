@@ -4,6 +4,7 @@ Background thread scans the top perps by 24h volume every REFRESH_MIN minutes (c
   GET /            the dashboard page
   GET /api/data    JSON snapshot
   GET /healthz     liveness
+Telegram alerts (optional): set TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID; a message is sent for each NEW signal (ALERT_ARMED=1 also alerts new armed setups).
 Env: TOP (default 150), MINVOL (USDT 24h volume, default 2000000), REFRESH_MIN (15), DASHBOARD_TOKEN (optional, then ?token=... is required),
      INCLUDE_NONCRYPTO=1 to keep stock/commodity perps.
 Screening and paper-trading aid only: no orders are placed. Backtest basis: docs in the repo's grade1-strategy notes (+0.29R/trade over 4 years, 25 tokens, fees included)."""
@@ -15,6 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 BASE = "https://contract.mexc.com/api/v1/contract"
 TOP = int(os.getenv("TOP", "150")); MINVOL = float(os.getenv("MINVOL", "2000000")); REFRESH = int(os.getenv("REFRESH_MIN", "15")) * 60
+TG_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", ""); TG_CHAT = os.getenv("TELEGRAM_CHAT_ID", ""); ALERT_ARMED = os.getenv("ALERT_ARMED") == "1"
 TOKEN = os.getenv("DASHBOARD_TOKEN", ""); KEEP_NONCRYPTO = os.getenv("INCLUDE_NONCRYPTO") == "1"
 XW, K, TOL, MLB, SW, BUF, RR, MINRISK = 120, 8, 0.25, 3, 5, 0.3, 5, 0.002
 NONCRYPTO = {"USOIL","UKOIL","BR","COPPER","SILVER","GOLD","PLATINUM","PALLADIUM","NATGAS","EWY","KORU","SOXL","SOXS","TQQQ","SQQQ","SPY","QQQ","DRAM","US"}
@@ -47,7 +49,7 @@ def analyze(sym, vol, df):
         else:
             tgt = px + (RR * risk if sig == "long" else -RR * risk)
             if tgt <= 0: sig = None; stop = tgt = None  # 5R target below zero is unreachable: skip
-    row = dict(symbol=sym.replace("_USDT", ""), price=px, vol24_m=round(vol / 1e6, 1), gap_pct=round(g, 3), group="", direction="", est_hours=None,
+    row = dict(bar_t=int(df.t.iloc[-1]), symbol=sym.replace("_USDT", ""), price=px, vol24_m=round(vol / 1e6, 1), gap_pct=round(g, 3), group="", direction="", est_hours=None,
                since_days=None if since is None else round(since / 6, 1), trend_long=upT, trend_short=dnT, pullback_long=pbL, pullback_short=pbS,
                signal=sig, stop=stop, target=tgt, risk_pct=None if not sig else round(abs(px - stop) / px * 100, 2))
     closing = (g < 0 and speed > 0) or (g > 0 and speed < 0)
@@ -70,6 +72,41 @@ def analyze(sym, vol, df):
         row.update(inval_price=inval, inval_side=side, inval_note=note, inval_dist_pct=round((inval - px) / px * 100, 2))
     return row
 
+def px(v):
+    return f"{v:.4g}" if v < 1 else f"{v:,.2f}" if v >= 100 else f"{v:.4f}"
+
+def tg(text):
+    if not (TG_TOKEN and TG_CHAT): return False
+    try:
+        body = json.dumps({"chat_id": TG_CHAT, "text": text, "disable_web_page_preview": True}).encode()
+        req = urllib.request.Request(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage", data=body, headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=20).read(); return True
+    except Exception as e:
+        STATE["tg_error"] = str(e).replace(TG_TOKEN, "***"); return False
+
+SEEN = set(); FIRST = True
+
+def alerts(rows):
+    """Send Telegram messages for signals (and optionally armed setups) not seen before. The first scan after a start only seeds SEEN."""
+    global FIRST
+    new = []
+    for r in rows:
+        keys = []
+        if r["signal"]: keys.append(("signal", r["symbol"], r["signal"], r["bar_t"]))
+        if ALERT_ARMED and r["armed"] and not r["signal"]: keys.append(("armed", r["symbol"], r["armed"], r["bar_t"] // (4 * 86400)))
+        for k in keys:
+            if k not in SEEN: SEEN.add(k); new.append((k, r))
+    if FIRST: FIRST = False; return
+    for k, r in new:
+        link = f"https://www.tradingview.com/chart/?symbol=MEXC:{r['symbol']}USDT.P"
+        if k[0] == "signal":
+            msg = (f"{r['signal'].upper()} signal {r['symbol']} (4H close)\nPrice {px(r['price'])}\nStop / invalidation {px(r['stop'])} ({r['risk_pct']}% away)\n"
+                   f"Target 5R {px(r['target'])}\nEnter at the next 4H open. Check the chart first.\n{link}")
+        else:
+            inv = f"\nInvalidation {r.get('inval_side', '')} {px(r['inval_price'])}" if r.get("inval_price") else ""
+            msg = f"ARMED {r['armed'].upper()} {r['symbol']}: cross within 20 days and price at the 20 EMA. Waiting for the 3-candle breakout.\nPrice {px(r['price'])}{inv}\n{link}"
+        tg(msg); time.sleep(0.4)
+
 STATE = {"rows": [], "updated": None, "scanned": 0, "error": None, "scanning": False}
 
 def scan():
@@ -83,6 +120,7 @@ def scan():
             except Exception: continue
             time.sleep(0.12)
             if len(df) >= 300: rows.append(analyze(x["symbol"], x["amount24"], df))
+        alerts(rows)
         STATE.update(rows=rows, scanned=len(tk), updated=datetime.now(timezone.utc).isoformat(timespec="seconds"), error=None)
     except Exception as e:
         STATE["error"] = str(e)
@@ -102,9 +140,15 @@ def check(request: Request):
 @app.get("/healthz")
 def healthz(): return {"ok": True, "updated": STATE["updated"]}
 
+@app.get("/api/telegram-test")
+def telegram_test(request: Request):
+    check(request)
+    ok = tg("crossboard test message: Telegram alerts are connected.")
+    return {"configured": bool(TG_TOKEN and TG_CHAT), "sent": ok, "error": STATE.get("tg_error")}
+
 @app.get("/api/data")
 def data(request: Request):
-    check(request); return JSONResponse(STATE)
+    check(request); return JSONResponse({k: v for k, v in STATE.items() if k != "tg_error"} | {"telegram": bool(TG_TOKEN and TG_CHAT)})
 
 @app.get("/")
 def index(request: Request):
