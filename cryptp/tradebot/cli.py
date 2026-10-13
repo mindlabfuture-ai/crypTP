@@ -89,8 +89,14 @@ def main(argv=None) -> None:
     if a.serve:
         from .status import serve
         port = int(os.getenv("PORT", "8080"))
-        serve(Path(s.state_dir) / "status.json", port, os.getenv("TRADEBOT_TOKEN", ""))
-        eng.st.log(f"serving /api/trades on port {port}" + (" (token required)" if os.getenv("TRADEBOT_TOKEN") else ""))
+        from .dashboard import NewsCache, build_dashboard, render
+        news = NewsCache()
+
+        def dash():
+            d = build_dashboard(s, news)
+            return render(d), d
+        serve(Path(s.state_dir) / "status.json", port, os.getenv("TRADEBOT_TOKEN", ""), dash)
+        eng.st.log(f"serving the dashboard (/) and /api/trades on port {port}" + (" (token required)" if os.getenv("TRADEBOT_TOKEN") else ""))
     eng.st.log(f"tradebot {mode}: {"auto watchlist" if s.symbols == "auto" else str(len(s.symbols)) + " coins"}, swing {s.swing.enabled}, ladder {s.ladder.enabled}, equity {eng.st.equity:,.2f}")
     while True:
         stats = eng.cycle(datetime.now(timezone.utc))
