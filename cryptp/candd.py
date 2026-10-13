@@ -220,7 +220,8 @@ def evaluate(m15: pd.DataFrame, h4: pd.DataFrame, coin: str) -> dict:
             out["bars_left"] = live["bars_left"]
         else:
             out.update(levels=[real(x) for x in live["levels"]], weights=[round(w, 3) for w in live["weights"]], avg_entry=real(live["avg"]),
-                       stop=real(live["stop"]), target=real(live["target"]), risk_pct=live["risk"] / abs(live["avg"]) * 100)
+                       stop=real(live["stop"]), target=real(live["target"]), risk_pct=live["risk"] / abs(live["avg"]) * 100,
+                       far_edge=real(live["bot"]), fvg_time=str(P["ts"][live["fvg_bar"]] + pd.Timedelta(minutes=15)))
             if live["state"] == "OPEN":
                 out.update(avg_filled=real(live["avg_filled"]), target_filled=real(live["target_filled"]))
             if live["state"] == "LADDER":

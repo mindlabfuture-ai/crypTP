@@ -21,6 +21,9 @@ python -m cryptp run --live          # real orders, see safety below
 ```
 Settings live in `config.yaml`. Copy `.env.example` to `.env` and export the keys for authenticated use.
 
+## Trading agent (paper by default)
+`python -m cryptp.tradebot run` executes Trend Pullback Swing and the Sweep Reversal Ladder (candidate D) on MEXC perps with simulated fills, a position and R log, and per-trade / per-day risk limits. Live orders are behind four separate switches and untested. See `docs/TRADEBOT.md`.
+
 ## Safety
 - Default is paper mode on Bybit testnet. Live code is untested against the real exchange: run it on testnet first.
 - Use a dedicated sub-account, trade-only API key (no withdrawal), IP whitelist.

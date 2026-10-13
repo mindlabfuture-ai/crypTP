@@ -6,3 +6,5 @@ KILL
 state/
 data/
 *.trades.csv
+tradebot.yaml
+paper_ledger.jsonl
