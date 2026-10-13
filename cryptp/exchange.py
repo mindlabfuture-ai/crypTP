@@ -7,12 +7,21 @@ import pandas as pd
 
 
 def make_exchange(cfg, authed: bool = False):
+    """Bybit exchange. `exchange.demo: true` selects Bybit Demo Trading (api-demo.bybit.com), a separate
+    demo account on mainnet market data with its own keys (BYBIT_DEMO_API_KEY / BYBIT_DEMO_API_SECRET).
+    Demo takes precedence over `exchange.testnet`."""
+    demo = bool(getattr(cfg.exchange, "demo", False))
     params = {"enableRateLimit": True, "options": {"defaultType": "swap"}}
     if authed:
-        params["apiKey"] = os.environ["BYBIT_API_KEY"]
-        params["secret"] = os.environ["BYBIT_API_SECRET"]
+        key_env, secret_env = (
+            ("BYBIT_DEMO_API_KEY", "BYBIT_DEMO_API_SECRET") if demo else ("BYBIT_API_KEY", "BYBIT_API_SECRET")
+        )
+        params["apiKey"] = os.environ[key_env]
+        params["secret"] = os.environ[secret_env]
     ex = ccxt.bybit(params)
-    if cfg.exchange.testnet:
+    if demo:
+        ex.enable_demo_trading(True)
+    elif cfg.exchange.testnet:
         ex.set_sandbox_mode(True)
     return ex
 
