@@ -39,3 +39,13 @@ for s in trading_agent.propose_setups():
 `python -m cryptp orchestrate --smoke` sends one fake paper setup (with a CPI release 3h away) to the model and prints the verdict.
 Exits 0 only if the model answered; exits 1 with the reason (e.g. missing key, bad model id) otherwise. On Railway: `railway run python -m cryptp orchestrate --smoke`
 or run it from the service shell. Costs a fraction of a cent.
+
+## Wired into the trading agent
+`python -m cryptp.tradebot run --orchestrator` (or env `ORCHESTRATOR_ENABLED=yes`, e.g. on the Railway worker) sets the engine's `reviewer` hook to
+`make_reviewer(...)`: after the deterministic risk sizing and before a setup is registered, the fundamentals agent's `get_context(symbol)` and a compact
+portfolio state (open positions, daily PnL %, cumulative R and drawdown) go to Opus. `skip` drops the setup; `size_down` lowers `risk_pct`, and the
+engine re-runs its own risk gate on the smaller size. Off by default, so nothing calls the API unless you turn it on.
+- Fail closed: an API error, missing key or unparseable answer skips that setup (a signal is only seen once, so it is not retried). Existing positions are never touched.
+- A news blackout from the fundamentals agent skips without an API call. Setups with `mode != "paper"` are skipped (orchestrator live mode stays off).
+- Every decision, with inputs, reasons and token usage, is appended to `<state_dir>/orchestrator.jsonl` (on Railway: the `/data` volume).
+- Cost: one Opus call per entry signal, not per cycle.

@@ -200,3 +200,27 @@ def smoke_context() -> dict:
     return {"as_of": iso(t), "blackout": False, "degraded": False,
             "events": [{"name": "US CPI (YoY)", "ts": iso(t + 3 * 3600), "impact": "high", "forecast": "3.1%", "previous": "3.0%"}],
             "news": [{"headline": "Bitcoin steady ahead of inflation data", "ts": iso(t - 1800), "source": "smoke", "sentiment": 0.0, "symbols": ["BTC"]}]}
+
+
+def portfolio_state(st) -> dict:
+    """Compact view of the trading agent's State for the prompt (duck-typed: positions, equity, day_pnl, day_start_equity, cum_r, peak_r, halt)."""
+    day_pct = 100 * st.day_pnl / st.day_start_equity if st.day_start_equity else 0.0
+    return {"open_positions": [{"symbol": f"{p.coin}/USDT:USDT", "strategy": p.strategy, "side": "long" if p.side > 0 else "short",
+                                "status": p.status, "risk_pct": round(p.risk_pct, 3)} for p in st.positions if p.active],
+            "daily_pnl_pct": round(day_pct, 3), "cumulative_r": round(st.cum_r, 2), "drawdown_r": round(st.peak_r - st.cum_r, 2)}
+
+
+def make_reviewer(orch: Orchestrator, news_context: Callable[[dict], dict | None], state: Callable[[], dict | None] | None = None):
+    """Adapter for the trading engine's `reviewer` hook: setup dict in, setup dict (risk_pct/size_usd scaled) or None (skip) out.
+    news_context(setup) must not raise; if it does the review runs with a degraded, empty context so the model sizes down rather than the loop crashing."""
+    def review(setup: dict) -> dict | None:
+        try:
+            ctx = news_context(setup)
+        except Exception as e:
+            ctx = {"degraded": True, "events": [], "news": [], "blackout": False, "error": f"{type(e).__name__}: {str(e)[:100]}"}
+        try:
+            st = state() if state else None
+        except Exception:
+            st = None
+        return apply_decision(setup, orch.review(setup, ctx, st))
+    return review
