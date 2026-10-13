@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from aiohttp.test_utils import TestClient, TestServer
 
-from cryptp import candc
+from cryptp import candd
 from cryptp.webhook import create_app
 
 
@@ -26,12 +26,12 @@ def h4_from(m15):
 
 
 def prep_long(m15):
-    return candc._prep_side(m15, False)
+    return candd._prep_side(m15, False)
 
 
 def test_short_history_is_reported_not_guessed():
     m = walk(500)
-    assert candc.evaluate(m, h4_from(m), "X")["state"] == "INSUFFICIENT_HISTORY"
+    assert candd.evaluate(m, h4_from(m), "X")["state"] == "INSUFFICIENT_HISTORY"
 
 
 def test_ladder_trade_fills_levels_and_stops_out():
@@ -46,18 +46,18 @@ def test_ladder_trade_fills_levels_and_stops_out():
     l[26] = 102.9                                              # ...then dips to the middle of the gap (103), not below the far edge
     c[26] = 103.5
     P = dict(ts=pd.date_range("2026-08-03", periods=n, freq="15min", tz="UTC"), o=o, h=h, l=l, c=c, n=n, a=np.full(n, 1.0))
-    t = candc._ladder_trade(P, k, swl=99.0)
+    t = candd._ladder_trade(P, k, swl=99.0)
     # levels: top 104, half 103.5, middle 103 (weights 1:2:3), average (104 + 2*103.5 + 3*103) / 6 = 103.3333, stop 99 - 0.3 = 98.7
     assert t["state"] == "OPEN" and np.allclose(t["levels"], [104.0, 103.5, 103.0]) and abs(t["avg"] - 103.3333333) < 1e-6
     assert abs(t["filled"] - 1.0) < 1e-9 and abs(t["stop"] - 98.7) < 1e-9
     l[30] = 98.0                                               # a deep low inside the validity window fills every level, then the stop hits (stop first)
-    t = candc._ladder_trade(P, k, swl=99.0)
+    t = candd._ladder_trade(P, k, swl=99.0)
     assert t["state"] == "CLOSED" and t["exit"] == "stop" and abs(t["r"] + 1.0) < 1e-9
     l[30] = 104.5
     l[45] = 98.0                                               # stop after the ladder expired
     l[26] = 103.8                                              # only the top level (weight 1/6) fills: loses 1/6 * (104 - 98.7) / risk
-    t = candc._ladder_trade(P, k, swl=99.0)
-    assert t["state"] == "CLOSED" and abs(t["filled"] - 1 / 6) < 1e-9 and abs(t["r"] + (104 - 98.7) / 6 / (103.3333333 - 98.7)) < 1e-6
+    t = candd._ladder_trade(P, k, swl=99.0)
+    assert t["state"] == "CLOSED" and abs(t["filled"] - 1 / 6) < 1e-9 and abs(t["r"] + 1.0) < 1e-6   # R is measured on the filled size: a stop at the stop price is -1R
 
 
 def test_ladder_unfilled_is_not_a_trade():
@@ -68,27 +68,27 @@ def test_ladder_unfilled_is_not_a_trade():
     o[24], h[24], l[24], c[24] = 106.5, 112.0, 106.0, 111.0    # gap 102..106, price never comes back
     l[25:] = 108.0; h[25:] = 112.0; c[25:] = 110.0; o[25:] = 110.0
     P = dict(ts=pd.date_range("2026-08-03", periods=n, freq="15min", tz="UTC"), o=o, h=h, l=l, c=c, n=n, a=np.full(n, 1.0))
-    assert candc._ladder_trade(P, 20, swl=99.0)["state"] == "NONE"
+    assert candd._ladder_trade(P, 20, swl=99.0)["state"] == "NONE"
 
 
 def test_no_lookahead_in_setups():
     m = walk(4000, seed=3, step=0.006)
     h4 = h4_from(m)
-    full = candc._setups(prep_long(m), np.ones(len(m), bool))
+    full = candd._setups(prep_long(m), np.ones(len(m), bool))
     cut = 3000
-    part = candc._setups(prep_long(m.iloc[:cut].reset_index(drop=True)), np.ones(cut, bool))
+    part = candd._setups(prep_long(m.iloc[:cut].reset_index(drop=True)), np.ones(cut, bool))
     # every setup found on truncated data must also be found, identical, on the full data
-    assert all(s in full for s in part if s[0] < cut - candc.PIV - 1)
+    assert all(s in full for s in part if s[0] < cut - candd.PIV - 1)
 
 
 def test_evaluate_runs_on_random_walk_and_renders():
     m = walk(6000, seed=5, step=0.006)
-    row = candc.evaluate(m, h4_from(m), "ABC<>")
-    assert row["state"] in candc.ORDER and row["bias"] in ("LONG", "SHORT")
-    rep = candc.build_report([row, dict(coin="ERR", state="ERROR", error="boom <b>", bias=None, close=None)])
-    page = candc.render_html(rep)
-    assert "ABC&lt;&gt;" in page and "<b>" not in page.split("boom")[1][:6] and "Candidate C screener" in page
-    assert "Candidate C screener" in candc.render_text(rep)
+    row = candd.evaluate(m, h4_from(m), "ABC<>")
+    assert row["state"] in candd.ORDER and row["bias"] in ("LONG", "SHORT")
+    rep = candd.build_report([row, dict(coin="ERR", state="ERROR", error="boom <b>", bias=None, close=None)])
+    page = candd.render_html(rep)
+    assert "ABC&lt;&gt;" in page and "<b>" not in page.split("boom")[1][:6] and "Candidate D screener" in page
+    assert "Candidate D screener" in candd.render_text(rep)
 
 
 def test_service_isolates_a_failing_symbol_and_caches():
@@ -101,7 +101,7 @@ def test_service_isolates_a_failing_symbol_and_caches():
             raise RuntimeError("down")
         return m
 
-    svc = candc.ScreenerCService(f15, lambda coin: h4_from(m), ["OK", "BAD"], cache_seconds=60)
+    svc = candd.ScreenerDService(f15, lambda coin: h4_from(m), ["OK", "BAD"], cache_seconds=60)
     rep = svc.get()
     assert {r["coin"]: r["state"] for r in rep["rows"]}["BAD"] == "ERROR"
     svc.get()
@@ -111,17 +111,61 @@ def test_service_isolates_a_failing_symbol_and_caches():
 def test_route_serves_page_and_json_and_honours_the_token():
     class Svc:
         def get(self):
-            return candc.build_report([dict(coin="ETH", state="IDLE", bias="LONG", close=1.0)])
+            return candd.build_report([dict(coin="ETH", state="IDLE", bias="LONG", close=1.0)])
 
     async def go():
-        app = create_app(object(), "secret", None, "tok", screener_c=Svc())
+        app = create_app(object(), "secret", None, "tok", screener_d=Svc())
         async with TestClient(TestServer(app)) as cl:
-            assert (await cl.get("/screener-c")).status == 403
-            r = await cl.get("/screener-c?token=tok")
-            assert r.status == 200 and "Candidate C screener" in await r.text()
-            j = await (await cl.get("/api/screener-c?token=tok")).json()
+            assert (await cl.get("/screener-d")).status == 403
+            r = await cl.get("/screener-d?token=tok")
+            assert r.status == 200 and "Candidate D screener" in await r.text()
+            j = await (await cl.get("/api/screener-d?token=tok")).json()
             assert j["rows"][0]["coin"] == "ETH"
         app2 = create_app(object(), "secret")
         async with TestClient(TestServer(app2)) as cl:
-            assert (await cl.get("/screener-c")).status == 404
+            assert (await cl.get("/screener-d")).status == 404
+    asyncio.run(go())
+
+
+def test_target_follows_the_actual_filled_average():
+    n = 60
+    o = np.full(n, 100.0); h = np.full(n, 100.5); l = np.full(n, 99.5); c = np.full(n, 100.0)
+    o[22], h[22], l[22], c[22] = 101.6, 102.0, 99.8, 101.8
+    o[23], h[23], l[23], c[23] = 101.8, 107.0, 101.7, 106.5
+    o[24], h[24], l[24], c[24] = 106.5, 107.5, 104.0, 105.0
+    o[25:], h[25:], l[25:], c[25:] = 105.0, 105.5, 104.5, 105.0
+    l[26] = 103.8                                              # only the top level (104) fills
+    P = dict(ts=pd.date_range("2026-08-03", periods=n, freq="15min", tz="UTC"), o=o, h=h, l=l, c=c, n=n, a=np.full(n, 1.0))
+    t = candd._ladder_trade(P, 20, swl=99.0)
+    # filled average 104, stop 98.7, risk 5.3: target 104 + 3 * 5.3 = 119.9 (the planned full-ladder target would be 103.3333 + 3 * 4.6333 = 117.23)
+    assert t["state"] == "OPEN" and abs(t["avg_filled"] - 104.0) < 1e-9 and abs(t["target_filled"] - 119.9) < 1e-9 and abs(t["target"] - 117.2333333) < 1e-6
+    h[40] = 120.0                                              # reaches the filled-average target: +3R on the filled size
+    t = candd._ladder_trade(P, 20, swl=99.0)
+    assert t["state"] == "CLOSED" and t["exit"] == "target" and abs(t["r"] - 3.0) < 1e-9
+
+
+def test_slope_series_uses_closed_candles_only():
+    m = walk(6000, seed=11, step=0.006)
+    h4 = h4_from(m)
+    sl = candd.slope_series(h4, pd.DatetimeIndex(m["ts"]))
+    e = candd.ema(h4["close"].astype(float), 200)
+    want = np.sign(e - e.shift(candd.SLOPE_BARS)).to_numpy()
+    # the value at a 15m bar inside 4H candle k+1 equals the sign computed from candle k (known only once k closed)
+    k = len(h4) - 5
+    ts = h4["ts"].iloc[k + 1] + pd.Timedelta(minutes=30)
+    i = int(np.searchsorted(pd.DatetimeIndex(m["ts"]), ts))
+    assert i < len(m) and sl[i] == want[k]
+    assert set(np.unique(sl)) <= {-1.0, 0.0, 1.0}
+
+
+def test_old_screener_c_url_redirects():
+    class Svc:
+        def get(self):
+            return candd.build_report([])
+
+    async def go():
+        app = create_app(object(), "secret", None, "tok", screener_d=Svc())
+        async with TestClient(TestServer(app)) as cl:
+            r = await cl.get("/screener-c?token=tok", allow_redirects=False)
+            assert r.status == 302 and r.headers["Location"] == "/screener-d?token=tok"
     asyncio.run(go())

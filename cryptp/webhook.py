@@ -12,7 +12,7 @@ from .signals import parse_signal
 
 
 def create_app(agent, secret: str, dashboard=None, dashboard_token: str = "", journal=None, journal_token: str = "",
-               journal_service=None, screener_c=None) -> web.Application:
+               journal_service=None, screener_d=None) -> web.Application:
     if not secret:
         raise ValueError("TV_WEBHOOK_SECRET must be set")
 
@@ -99,20 +99,23 @@ def create_app(agent, secret: str, dashboard=None, dashboard_token: str = "", jo
         raise web.HTTPSeeOther("/journal" + q)
 
     async def scr_page(request: web.Request) -> web.Response:
-        if screener_c is None:
+        if screener_d is None:
             return web.Response(status=404, text="screener not enabled")
         if not _authorised(request):
             return web.Response(status=403, text="forbidden")
-        from .candc import render_html as render_screener
-        rep = await asyncio.to_thread(screener_c.get)
+        from .candd import render_html as render_screener
+        rep = await asyncio.to_thread(screener_d.get)
         return web.Response(text=render_screener(rep), content_type="text/html")
 
     async def scr_json(request: web.Request) -> web.Response:
-        if screener_c is None:
+        if screener_d is None:
             return web.json_response({"error": "screener not enabled"}, status=404)
         if not _authorised(request):
             return web.json_response({"error": "forbidden"}, status=403)
-        return web.json_response(await asyncio.to_thread(screener_c.get), dumps=lambda o: json.dumps(o, default=str))
+        return web.json_response(await asyncio.to_thread(screener_d.get), dumps=lambda o: json.dumps(o, default=str))
+
+    async def scr_old(request: web.Request) -> web.Response:      # candidate C screener was replaced by D; keep old bookmarks working
+        raise web.HTTPFound("/screener-d" + (f"?{request.query_string}" if request.query_string else ""))
 
     async def root(_):
         raise web.HTTPFound("/dashboard" if dashboard is not None else "/health")
@@ -120,6 +123,6 @@ def create_app(agent, secret: str, dashboard=None, dashboard_token: str = "", jo
     app = web.Application()
     app.add_routes([web.post("/tv", tv), web.get("/health", health), web.get("/", root),
                     web.get("/dashboard", dash_page), web.get("/api/trend", dash_json),
-                    web.get("/screener-c", scr_page), web.get("/api/screener-c", scr_json),
+                    web.get("/screener-d", scr_page), web.get("/api/screener-d", scr_json), web.get("/screener-c", scr_old),
                     web.get("/journal", journal_page), web.get("/api/journal", journal_json), web.post("/journal/decide", journal_decide)])
     return app

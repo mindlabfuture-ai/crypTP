@@ -1,18 +1,20 @@
-"""Candidate C screener: weekly liquidity sweep + CHoCH + FVG ladder, taken only in the 4H 100/200 bias direction.
+"""Candidate D screener: candidate C (weekly sweep + CHoCH + FVG ladder, 4H 100/200 bias) plus a 4H 200 EMA slope filter.
 
-Closed candles only (15m for the trigger, 4H for the bias). Paper-trade screener, not a signal service: the backtest behind it is
+Closed candles only (15m for the trigger, 4H for the bias and slope). Paper-trade screener, not a signal service: the backtest behind it is
 one year of 15m data on 25 MEXC perpetuals (see grade1-strategy/revised-4h-fast-entry-fvg.md in the project files) and is regime dependent.
 
 Rules (long; the short side runs on mirrored prices):
   bias     4H EMA100 above EMA200 (last closed 4H candle). Longs only; below = shorts only.
+  slope    the 4H EMA200 must also be rising (longs) / falling (shorts) over the last SLOPE_BARS closed 4H candles. Checked on the CHoCH bar.
   sweep    a 15m low trades below the previous completed UTC week's low.
   CHoCH    the first 15m close after the sweep (within SWEEP_WIN bars) above the last unbroken 5-bar swing high.
   FVG      first 15m bar within FVG_WIN bars after the CHoCH whose gap (low[i] - high[i-2]) is at least GAP_MIN ATR, with a bullish
-           displacement candle (body >= DISP_BODY ATR) in the middle.
+           displacement candle (body >= DISP_BODY ATR, close above the prior BRK_LOOK-bar high) in the middle.
   ladder   three limits: gap top, halfway, gap middle, sized 1:2:3, valid WAIT bars after the FVG; no more fills once a close is
            beyond the far edge of the gap.
   stop     sweep extreme (lowest low sweep..CHoCH) minus STOP_BUF ATR (ATR of the CHoCH bar).
-  target   RR times the distance from the weighted average entry to the stop. Time cap CAP bars after the first fill.
+  target   RR times the distance from the ACTUAL filled average entry to the stop (moves as more levels fill). Time cap CAP bars after the
+           first fill. R is measured on the filled size.
 """
 from __future__ import annotations
 
@@ -30,14 +32,15 @@ import pandas as pd
 SYMBOLS = "ETH NEAR BEAT GRASS WLD SUI SEI SOL BTC BNB XRP DOGE AVAX LINK ADA DOT ARB OP INJ APT TRX LTC ATOM TIA HBAR".split()
 PIV, SWEEP_WIN, FVG_WIN, WAIT, CAP = 5, 96, 32, 16, 288
 DISP_BODY, GAP_MIN, STOP_BUF, RR = 1.0, 0.1, 0.3, 3.0
+SLOPE_BARS, BRK_LOOK = 6, 11
 MIN_RISK, MAX_RISK = 0.002, 0.05
 LADDER = [(0.0, 1.0), (0.5, 2.0), (1.0, 3.0)]           # (share of the way from gap top to gap middle, weight)
 NEAR_ATR = 1.5                                            # display only: price within this many 15m ATR of the sweep level
 
 LIMITS = [
-    "Backtest (project files, revised-4h-fast-entry-fvg.md): about +0.16R per trade on ~475 trades with the ladder, after fees and 0.05% slippage per side, "
-    "positive in both halves of ONE year of 15m data (MEXC perpetuals). One year is one market regime.",
-    "Many variants were tried on the same year, so that figure is an upper estimate. Trades across tokens are correlated.",
+    "Backtest (project files, revised-4h-fast-entry-fvg.md): about +0.43R per trade on ~175 trades at 3R, after fees and 0.05% slippage per side, "
+    "+0.43R in each half of ONE year of 15m data (MEXC perpetuals), max drawdown about 10R. One year is one market regime.",
+    "The slope filter was chosen after a 128-variant grid on that same year, so the figure is an upper estimate. Per-token samples are 1-12 trades; trades across tokens are correlated.",
     "Paper trade only. The original 4H rule stays the main paper-trade rule; this is an add-on candidate.",
 ]
 
@@ -59,6 +62,15 @@ def bias_series(h4: pd.DataFrame, index: pd.DatetimeIndex) -> np.ndarray:
     b[ema(c, 200).isna()] = np.nan
     b.index = pd.DatetimeIndex(h4["ts"]) + pd.Timedelta(hours=4)       # known only after the 4H candle closes
     return b.reindex(index, method="ffill").fillna(-1).to_numpy()
+
+
+def slope_series(h4: pd.DataFrame, index: pd.DatetimeIndex) -> np.ndarray:
+    """+1 where the 4H EMA200 rose over the last SLOPE_BARS closed 4H candles, -1 where it fell, 0 where unknown or flat, aligned to the 15m index."""
+    e = ema(h4["close"].astype(float), 200)
+    d = np.sign(e - e.shift(SLOPE_BARS))
+    d[e.shift(SLOPE_BARS).isna()] = np.nan
+    d.index = pd.DatetimeIndex(h4["ts"]) + pd.Timedelta(hours=4)
+    return d.reindex(index, method="ffill").fillna(0).to_numpy()
 
 
 def _prep_side(m15: pd.DataFrame, flip: bool) -> dict:
@@ -111,7 +123,7 @@ def _ladder_trade(P: dict, k: int, swl: float) -> dict:
     """Walk one setup forward on closed candles. Returns state: ARMED | LADDER | OPEN | CLOSED | NONE (+ prices in the mirrored space)."""
     o, h, l, c, a, n = P["o"], P["h"], P["l"], P["c"], P["a"], P["n"]
     for i in range(k + 1, min(k + FVG_WIN + 1, n)):
-        if not (l[i] > h[i - 2] and l[i] - h[i - 2] >= GAP_MIN * a[i] and c[i - 1] > o[i - 1] and c[i - 1] - o[i - 1] >= DISP_BODY * a[i] and i - 1 >= k):
+        if not (l[i] > h[i - 2] and l[i] - h[i - 2] >= GAP_MIN * a[i] and c[i - 1] > o[i - 1] and c[i - 1] - o[i - 1] >= DISP_BODY * a[i] and c[i - 1] > h[max(0, i - 1 - BRK_LOOK):i - 1].max() and i - 1 >= k):
             continue
         top, bot = l[i], h[i - 2]
         mid = (top + bot) / 2
@@ -138,19 +150,24 @@ def _ladder_trade(P: dict, k: int, swl: float) -> dict:
                     return dict(state="NONE", note="ladder expired unfilled", **info)
                 continue
             fw = sum(w for (_, w), f in zip(lv, filled) if f)
+            avg_f = sum(p * w for (p, w), f in zip(lv, filled) if f) / fw         # actual filled average, not the planned one
+            risk_f = avg_f - stop
+            tgt_f = avg_f + RR * risk_f
             def pnl(x):
-                return sum(w * (x - p) for (p, w), f in zip(lv, filled) if f) / risk
+                return (x - avg_f) / risk_f                                         # R on the filled size
             if l[j] <= stop:
                 return dict(state="CLOSED", exit="stop", r=pnl(stop), fill_bar=first, exit_bar=j, filled=fw, **info)
-            if h[j] >= tgt:
-                return dict(state="CLOSED", exit="target", r=pnl(tgt), fill_bar=first, exit_bar=j, filled=fw, **info)
+            if h[j] >= tgt_f:
+                return dict(state="CLOSED", exit="target", r=pnl(tgt_f), fill_bar=first, exit_bar=j, filled=fw, **info)
             if j - first >= CAP - 1:
                 return dict(state="CLOSED", exit="time cap", r=pnl(c[j]), fill_bar=first, exit_bar=j, filled=fw, **info)
         if first is None:
             return dict(state="LADDER", bars_left=max(0, i + WAIT - (n - 1)), **info)
         fw = sum(w for (_, w), f in zip(lv, filled) if f)
-        r_now = sum(w * (c[n - 1] - p) for (p, w), f in zip(lv, filled) if f) / risk
-        return dict(state="OPEN", fill_bar=first, filled=fw, r_now=r_now, filling=(n - 1) < i + WAIT, **info)
+        avg_f = sum(p * w for (p, w), f in zip(lv, filled) if f) / fw
+        risk_f = avg_f - stop
+        return dict(state="OPEN", fill_bar=first, filled=fw, avg_filled=avg_f, target_filled=avg_f + RR * risk_f, risk_filled=risk_f,
+                    r_now=(c[n - 1] - avg_f) / risk_f, filling=(n - 1) < i + WAIT, **info)
     if n - 1 < k + FVG_WIN:
         return dict(state="ARMED", bars_left=k + FVG_WIN - (n - 1))
     return dict(state="NONE", note="no displacement FVG within the window")
@@ -166,7 +183,9 @@ def evaluate(m15: pd.DataFrame, h4: pd.DataFrame, coin: str) -> dict:
     flip = not bias_long
     P = _prep_side(m15, flip)
     b15 = bias_series(h4, P["ts"])
-    ok = (b15 == (1 if bias_long else 0))
+    sl15 = slope_series(h4, P["ts"])
+    slope_ok_series = sl15 == (1 if bias_long else -1)
+    ok = (b15 == (1 if bias_long else 0)) & slope_ok_series
     sg, n = P["sign"], P["n"]
     real = lambda x: float(sg * x)                           # back to real prices
     close = real(P["c"][-1])
@@ -174,7 +193,8 @@ def evaluate(m15: pd.DataFrame, h4: pd.DataFrame, coin: str) -> dict:
     out.update(bias="LONG" if bias_long else "SHORT", close=close, as_of=str(P["ts"][-1] + pd.Timedelta(minutes=15)),
                level=pw, level_name="previous week low" if bias_long else "previous week high",
                dist_pct=None if pw is None else (close / pw - 1) * 100 * sg,
-               dist_atr=None if pw is None else float(abs(P["c"][-1] - P["pwl"][-1]) / P["a"][-1]))
+               dist_atr=None if pw is None else float(abs(P["c"][-1] - P["pwl"][-1]) / P["a"][-1]),
+               slope_ok=bool(slope_ok_series[-1]))
     setups = _setups(P, ok)
     history, live, nxt = [], None, -1
     for k, j, swl in setups:
@@ -200,6 +220,8 @@ def evaluate(m15: pd.DataFrame, h4: pd.DataFrame, coin: str) -> dict:
         else:
             out.update(levels=[real(x) for x in live["levels"]], weights=[round(w, 3) for w in live["weights"]], avg_entry=real(live["avg"]),
                        stop=real(live["stop"]), target=real(live["target"]), risk_pct=live["risk"] / abs(live["avg"]) * 100)
+            if live["state"] == "OPEN":
+                out.update(avg_filled=real(live["avg_filled"]), target_filled=real(live["target_filled"]))
             if live["state"] == "LADDER":
                 out["bars_left"] = live["bars_left"]
             else:
@@ -215,7 +237,9 @@ def evaluate(m15: pd.DataFrame, h4: pd.DataFrame, coin: str) -> dict:
             out.update(state="SWEPT", bars_left=SWEEP_WIN - (n - 1 - j), sweep_extreme=real(P["l"][j:].min()),
                        choch_level=None if np.isnan(trig) else real(trig))
             return out
-    if out["dist_atr"] is not None and out["dist_atr"] <= NEAR_ATR:
+    if not out["slope_ok"]:
+        out["state"] = "NO_SLOPE"                                  # 4H bias is set but the 200 EMA is not sloping with it: no new setups
+    elif out["dist_atr"] is not None and out["dist_atr"] <= NEAR_ATR:
         out["state"] = "NEAR"
     return out
 
@@ -241,7 +265,7 @@ def fetch_mexc(coin: str, interval: str, bars: int, now: float | None = None) ->
     return df[["ts", "open", "high", "low", "close"]]
 
 
-class ScreenerCService:
+class ScreenerDService:
     def __init__(self, fetch15, fetch4h, symbols=None, cache_seconds: int = 120):
         self.fetch15, self.fetch4h = fetch15, fetch4h
         self.symbols, self.cache_seconds = list(symbols or SYMBOLS), cache_seconds
@@ -262,7 +286,7 @@ class ScreenerCService:
             return self._cache
 
 
-ORDER = {"OPEN": 0, "LADDER": 1, "ARMED": 2, "SWEPT": 3, "NEAR": 4, "IDLE": 5, "INSUFFICIENT_HISTORY": 6, "ERROR": 7}
+ORDER = {"OPEN": 0, "LADDER": 1, "ARMED": 2, "SWEPT": 3, "NEAR": 4, "IDLE": 5, "NO_SLOPE": 6, "INSUFFICIENT_HISTORY": 7, "ERROR": 8}
 
 
 def build_report(rows: list[dict]) -> dict:
@@ -281,7 +305,7 @@ def _px(v) -> str:
 
 
 def render_text(rep: dict) -> str:
-    lines = [f"Candidate C screener (closed 15m / 4H candles)  {rep['generated_at']}",
+    lines = [f"Candidate D screener (closed 15m / 4H candles)  {rep['generated_at']}",
              "  ".join(f"{k} {v}" for k, v in rep["counts"].items()), ""]
     for r in rep["rows"]:
         base = f"{r['coin']:<6}{(r.get('bias') or '-'):<6}{r['state']:<9}{_px(r.get('close')):>12}"
@@ -318,13 +342,15 @@ def render_html(rep: dict) -> str:
         rows: list[tuple[str, str]] = []
         if r["state"] in ("LADDER", "OPEN"):
             rows += [("Ladder (top / half / middle)", " / ".join(_px(x) for x in r["levels"])), ("Average entry", _px(r["avg_entry"])),
-                     ("Stop", _px(r["stop"])), ("Target (3R)", _px(r["target"])), ("Stop distance", f"{r['risk_pct']:.2f}%")]
+                     ("Stop", _px(r["stop"])), ("Target (3R, full ladder)", _px(r["target"])), ("Stop distance", f"{r['risk_pct']:.2f}%")]
             rows += [("Orders valid for", f"{r['bars_left']} bars")] if r["state"] == "LADDER" else \
-                    [("Filled", f"{r['filled'] * 100:.0f}% of the ladder"), ("Open R now", f"{r['r_now']:+.2f}")]
+                    [("Filled", f"{r['filled'] * 100:.0f}% of the ladder"), ("Filled average", _px(r["avg_filled"])), ("Target from filled average", _px(r["target_filled"])), ("Open R now", f"{r['r_now']:+.2f}")]
         elif r["state"] == "ARMED":
             rows += [("CHoCH after sweep", r["choch_time"]), ("Sweep extreme", _px(r["sweep_extreme"])), ("FVG window left", f"{r['bars_left']} bars")]
         elif r["state"] == "SWEPT":
             rows += [("Sweep extreme", _px(r["sweep_extreme"])), ("Needs a close " + ("above" if r["bias"] == "LONG" else "below"), _px(r.get("choch_level"))), ("CHoCH window left", f"{r['bars_left']} bars")]
+        if r["state"] == "NO_SLOPE":
+            rows += [("4H 200 EMA slope", f"not {'rising' if r['bias'] == 'LONG' else 'falling'} over {SLOPE_BARS} bars")]
         if r.get("level") is not None:
             rows += [(r["level_name"].capitalize(), f"{_px(r['level'])} ({r['dist_pct']:+.1f}%)")]
         if r.get("history_n"):
@@ -338,8 +364,8 @@ def render_html(rep: dict) -> str:
                 f'<dl>{"".join(f"<dt>{e(k)}</dt><dd>{e(v)}</dd>" for k, v in rows)}</dl></section>')
     pills = "".join(f'<span class="pill">{e(k)} {v}</span>' for k, v in rep["counts"].items())
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<meta http-equiv="refresh" content="120"><title>Candidate C Screener</title><style>{_CSS}</style></head><body><main>'
-            f'<h1>Candidate C screener</h1><div class="sub">Weekly sweep + CHoCH + FVG ladder, in the 4H 100/200 bias direction. Closed 15m and 4H candles only. Built {e(rep["generated_at"])}</div>'
+            f'<meta http-equiv="refresh" content="120"><title>Candidate D Screener</title><style>{_CSS}</style></head><body><main>'
+            f'<h1>Candidate D screener</h1><div class="sub">Weekly sweep + CHoCH + FVG ladder, in the 4H 100/200 bias direction, with the 4H 200 EMA sloping the same way. Closed 15m and 4H candles only. Built {e(rep["generated_at"])}</div>'
             f'<div class="counts">{pills}</div><div class="grid">{"".join(card(r) for r in rep["rows"])}</div>'
             f'<div class="limits"><b>Read this first</b><ul>{"".join(f"<li>{e(t)}</li>" for t in rep["limits"])}</ul></div>'
-            f'<footer>Not financial advice. JSON: /api/screener-c</footer></main></body></html>')
+            f'<footer>Not financial advice. JSON: /api/screener-d</footer></main></body></html>')
