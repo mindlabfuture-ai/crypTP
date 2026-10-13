@@ -1,7 +1,8 @@
 # Copy to tradebot.yaml. Every key is optional; these are the defaults.
 equity: 1000                 # paper starting equity (USDT)
 state_dir: state/tradebot
-# symbols: [ETH, SOL, SUI]   # default: the 25 coins both strategies were backtested on
+symbols: auto                # the dashboards' watchlist: top N MEXC perps by volume. Or a fixed list, e.g. [ETH, SOL, SUI]
+universe: {top: 150, min_volume_usd: 2000000, refresh_minutes: 60}
 risk:
   swing_risk_pct: 0.20
   ladder_risk_pct: 0.20

@@ -80,7 +80,7 @@ def main(argv=None) -> None:
         port = int(os.getenv("PORT", "8080"))
         serve(Path(s.state_dir) / "status.json", port, os.getenv("TRADEBOT_TOKEN", ""))
         eng.st.log(f"serving /api/trades on port {port}" + (" (token required)" if os.getenv("TRADEBOT_TOKEN") else ""))
-    eng.st.log(f"tradebot {mode}: {len(s.symbols)} coins, swing {s.swing.enabled}, ladder {s.ladder.enabled}, equity {eng.st.equity:,.2f}")
+    eng.st.log(f"tradebot {mode}: {"auto watchlist" if s.symbols == "auto" else str(len(s.symbols)) + " coins"}, swing {s.swing.enabled}, ladder {s.ladder.enabled}, equity {eng.st.equity:,.2f}")
     while True:
         stats = eng.cycle(datetime.now(timezone.utc))
         eng.st.log(f"cycle done {stats}")
