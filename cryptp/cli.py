@@ -216,6 +216,30 @@ def cmd_screener_d(cfg, args):
     print(_json.dumps(rep, indent=2, default=str) if args.json else render_text(rep))
 
 
+def _fundamentals_service(cfg):
+    """Macro calendar (Forex Factory public JSON) + crypto RSS headlines. Free, no keys. Read-only; never touches the exchange."""
+    from .fundamentals import FundamentalsService
+
+    fc = getattr(cfg, "fundamentals", None)
+    g = lambda k, d: getattr(fc, k, d)
+    return FundamentalsService(calendar_ttl=g("calendar_cache_seconds", 3600), news_ttl=g("news_cache_seconds", 600),
+                               max_stale_hours=g("max_stale_hours", 12), currencies=tuple(g("currencies", ["USD"])),
+                               impacts=tuple(g("impacts", ["High"])), pre_min=g("pre_minutes", 30), post_min=g("post_minutes", 60),
+                               major_pre_min=g("major_pre_minutes", 60), major_post_min=g("major_post_minutes", 120),
+                               caution_hours=g("caution_hours", 12), news_hours=g("news_hours", 6))
+
+
+def cmd_fundamentals(cfg, args):
+    import json as _json
+
+    from .fundamentals import render_text
+
+    svc = _fundamentals_service(cfg)
+    print(_json.dumps(svc.get_context(args.context or None), indent=2, default=str) if args.context is not None else
+          _json.dumps(svc.risk(), indent=2, default=str) if args.risk else
+          _json.dumps(svc.get(), indent=2, default=str) if args.json else render_text(svc.get()))
+
+
 def cmd_dashboard(cfg, args):
     import json as _json
 
@@ -323,7 +347,7 @@ def cmd_webhook(cfg, args):
     if os.environ.get("JOURNAL_ENABLED", "no").lower() == "yes":
         journal, jsvc = _journal_service(cfg, os.environ.get("CRYPTP_DB") or "journal.db")
     app = create_app(agent, os.environ.get("TV_WEBHOOK_SECRET", ""), dash, os.environ.get("DASHBOARD_TOKEN", ""),
-                     journal, os.environ.get("JOURNAL_TOKEN", ""), jsvc, _screener_d_service(cfg))
+                     journal, os.environ.get("JOURNAL_TOKEN", ""), jsvc, _screener_d_service(cfg), _fundamentals_service(cfg))
 
     async def journal_loop(_app):
         task = None
@@ -410,6 +434,10 @@ def main():
     db = sub.add_parser("dashboard")
     db.add_argument("--csv-dir", help="read DIR/{COIN}_1d.csv instead of fetching from the exchange")
     db.add_argument("--json", action="store_true")
+    fu = sub.add_parser("fundamentals", help="macro calendar (CPI, FOMC, NFP...) + crypto headlines + no-trade risk flag")
+    fu.add_argument("--json", action="store_true")
+    fu.add_argument("--risk", action="store_true", help="print only the risk flag the trading agent reads")
+    fu.add_argument("--context", nargs="?", const="", metavar="SYMBOL", help="print the news-context dict the orchestrator reads (optionally for one symbol)")
     sc = sub.add_parser("screener-d", help="Sweep Reversal Ladder (candidate D) screener (weekly sweep + CHoCH + FVG ladder, 4H bias + 200 EMA slope)")
     sc.add_argument("--json", action="store_true")
     w = sub.add_parser("webhook")
@@ -426,7 +454,7 @@ def main():
     al.add_argument("--db", default="alerts.db")
     args = p.parse_args()
     cfg = load_config(args.config)
-    {"scan": cmd_scan, "analyze": cmd_analyze, "run": cmd_run, "webhook": cmd_webhook, "backtest": cmd_backtest, "popular": cmd_popular, "trend": cmd_trend, "dashboard": cmd_dashboard, "screener-d": cmd_screener_d, "journal": cmd_journal, "alerts": cmd_alerts}[args.cmd](cfg, args)
+    {"scan": cmd_scan, "analyze": cmd_analyze, "run": cmd_run, "webhook": cmd_webhook, "backtest": cmd_backtest, "popular": cmd_popular, "trend": cmd_trend, "dashboard": cmd_dashboard, "screener-d": cmd_screener_d, "fundamentals": cmd_fundamentals, "journal": cmd_journal, "alerts": cmd_alerts}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":
