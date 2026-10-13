@@ -4,7 +4,7 @@ Background thread scans the top perps by 24h volume every REFRESH_MIN minutes (c
   GET /            the dashboard page
   GET /api/data    JSON snapshot
   GET /healthz     liveness
-Telegram alerts (optional): set TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID; a message is sent for each NEW signal (ALERT_ARMED=1 also alerts new armed setups).
+Telegram alerts (optional): set TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID; a message is sent for each NEW signal (ALERT_ARMED=1 also alerts new armed setups; ALERT_WATCH, on by default, sends one watchlist message for tokens within WATCH_HOURS (24) of crossing or that crossed in the last day).
 Env: TOP (default 150), MINVOL (USDT 24h volume, default 2000000), REFRESH_MIN (15), DASHBOARD_TOKEN (optional, then ?token=... is required),
      INCLUDE_NONCRYPTO=1 to keep stock/commodity perps.
 Screening and paper-trading aid only: no orders are placed. Backtest basis: docs in the repo's grade1-strategy notes (+0.29R/trade over 4 years, 25 tokens, fees included)."""
@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 BASE = "https://contract.mexc.com/api/v1/contract"
 TOP = int(os.getenv("TOP", "150")); MINVOL = float(os.getenv("MINVOL", "2000000")); REFRESH = int(os.getenv("REFRESH_MIN", "15")) * 60
 TG_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", ""); TG_CHAT = os.getenv("TELEGRAM_CHAT_ID", ""); ALERT_ARMED = os.getenv("ALERT_ARMED") == "1"
+ALERT_WATCH = os.getenv("ALERT_WATCH", "1") != "0"; WATCH_HOURS = int(os.getenv("WATCH_HOURS", "24"))
 TOKEN = os.getenv("DASHBOARD_TOKEN", ""); KEEP_NONCRYPTO = os.getenv("INCLUDE_NONCRYPTO") == "1"
 XW, K, TOL, MLB, SW, BUF, RR, MINRISK = 120, 8, 0.25, 3, 5, 0.3, 5, 0.002
 NONCRYPTO = {"USOIL","UKOIL","BR","COPPER","SILVER","GOLD","PLATINUM","PALLADIUM","NATGAS","EWY","KORU","SOXL","SOXS","TQQQ","SQQQ","SPY","QQQ","DRAM","US"}
@@ -50,7 +51,7 @@ def analyze(sym, vol, df):
             tgt = px + (RR * risk if sig == "long" else -RR * risk)
             if tgt <= 0: sig = None; stop = tgt = None  # 5R target below zero is unreachable: skip
     row = dict(bar_t=int(df.t.iloc[-1]), symbol=sym.replace("_USDT", ""), price=px, vol24_m=round(vol / 1e6, 1), gap_pct=round(g, 3), group="", direction="", est_hours=None,
-               since_days=None if since is None else round(since / 6, 1), trend_long=upT, trend_short=dnT, pullback_long=pbL, pullback_short=pbS,
+               since_bars=since, since_days=None if since is None else round(since / 6, 1), trend_long=upT, trend_short=dnT, pullback_long=pbL, pullback_short=pbS,
                signal=sig, stop=stop, target=tgt, risk_pct=None if not sig else round(abs(px - stop) / px * 100, 2))
     closing = (g < 0 and speed > 0) or (g > 0 and speed < 0)
     if abs(g) <= 1.0 and closing and abs(speed) > 1e-5 and abs(g / speed) <= 60:
@@ -94,9 +95,20 @@ def alerts(rows):
         keys = []
         if r["signal"]: keys.append(("signal", r["symbol"], r["signal"], r["bar_t"]))
         if ALERT_ARMED and r["armed"] and not r["signal"]: keys.append(("armed", r["symbol"], r["armed"], r["bar_t"] // (4 * 86400)))
+        if ALERT_WATCH and r["group"] == "APPROACHING" and r["est_hours"] is not None and r["est_hours"] <= WATCH_HOURS:
+            keys.append(("approach", r["symbol"], r["direction"], r["bar_t"] // (4 * 86400)))
+        if ALERT_WATCH and r["group"] == "JUST CROSSED" and r["since_bars"] is not None and r["since_bars"] <= 6:
+            keys.append(("crossed", r["symbol"], r["direction"], r["bar_t"] - r["since_bars"] * 14400))
         for k in keys:
             if k not in SEEN: SEEN.add(k); new.append((k, r))
     if FIRST: FIRST = False; return
+    watch = [(k, r) for k, r in new if k[0] in ("approach", "crossed")]; new = [(k, r) for k, r in new if k[0] not in ("approach", "crossed")]
+    if watch:
+        lines = ["WATCHLIST UPDATE (add to your TradingView list, MEXC perps)"]
+        for k, r in watch:
+            what = f"~{r['est_hours']}h to cross, {r['direction']}, gap {r['gap_pct']}%" if k[0] == "approach" else f"crossed within the last day, {r['direction']}. Watch for the 20 EMA pullback"
+            lines.append(f"{'APPROACHING' if k[0] == 'approach' else 'JUST CROSSED'} MEXC:{r['symbol']}USDT.P  {what}")
+        tg("\n".join(lines))
     for k, r in new:
         link = f"https://www.tradingview.com/chart/?symbol=MEXC:{r['symbol']}USDT.P"
         if k[0] == "signal":
