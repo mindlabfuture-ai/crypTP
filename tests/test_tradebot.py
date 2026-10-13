@@ -446,20 +446,6 @@ def test_worker_endpoint_requires_the_token_and_serves_status(tmp_path):
         srv.shutdown()
 
 
-def test_crossboard_trades_page_renders_and_escapes(tmp_path, monkeypatch):
-    monkeypatch.syspath_prepend(str(__import__("pathlib").Path(__file__).resolve().parent.parent / "crossboard"))
-    sys.modules.pop("trades", None)
-    import trades
-    base = dict(updated="2026-10-13T15:00:00+00:00", mode="paper", symbols=25, equity=1002.5, start_equity=1000, day_pnl=2.5, cum_r=1.2, peak_r=1.2, halt=None,
-                stats={k: dict(trades=0, win_pct=None, avg_r=None, total_r=0) for k in ("swing", "ladder", "all")}, recent=[],
-                open=[dict(name="Trend Pullback Swing", coin="<b>X</b>", side="long", status="open", entry=100, planned_entry=100, mark=101, stop=98, target=110,
-                           risk_pct=0.2, r_now=0.5, filled=None)])
-    page = trades.render(base, None, nav="")
-    assert "&lt;b&gt;X&lt;/b&gt;" in page and "<b>X</b>" not in page and "Nothing open" not in page and "+0.50" in page
-    assert "TRADEBOT_URL" in trades.render(None, "TRADEBOT_URL is not set on this service")
-    assert "HALTED" in trades.render({**base, "halt": "drawdown"}, "worker unreachable: URLError")
-
-
 # ---- auto watchlist ----
 def test_auto_watchlist_adds_open_positions_and_survives_ticker_failure(tmp_path):
     feed = Feed(candles([(100, 101, 99, 100)]))

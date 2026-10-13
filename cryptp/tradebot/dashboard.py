@@ -16,6 +16,7 @@ from pathlib import Path
 from .config import Settings
 
 ORCH_TAIL = 300
+CROSSBOARD_URL = os.getenv("CROSSBOARD_URL", "")             # optional link back to the screeners site
 
 
 def _read_json(p: Path):
@@ -142,7 +143,7 @@ def _cls(v):
 def render(d: dict, now: str = "") -> str:
     e = html.escape
     b = [f"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta http-equiv=refresh content=30>"
-         f"<title>Paper trading monitor</title><style>{CSS}</style></head><body><main><h1>Paper trading monitor</h1>"]
+         f"<title>Paper trading monitor</title><style>{CSS}</style></head><body><main><h1>Paper trading monitor</h1>" + (f"<div class=sub><a href='{e(CROSSBOARD_URL)}'>Screeners (crossboard) ↗</a></div>" if CROSSBOARD_URL else "")]
     st = d["status"]
     if not st:
         b.append("<p class=sub>No cycle has finished yet. The first one appears here within a few minutes of the worker starting.</p>")
