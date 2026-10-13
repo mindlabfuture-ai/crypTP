@@ -27,7 +27,7 @@ Basis: backtest +0.29R per trade over 4 years on 25 tokens, fees included; weak 
 1. In Telegram open **@BotFather**, send `/newbot`, pick a name and a username ending in `bot`. Copy the **bot token** it gives you.
 2. Open your new bot and press **Start** (send it any message). For a group, add the bot to the group and send a message there.
 3. Get your **chat id**: open `https://api.telegram.org/bot<TOKEN>/getUpdates` in a browser and read `message.chat.id` (a group id starts with `-`). Or message **@userinfobot**.
-4. In Railway, open the crossboard service, Variables, and add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (do not paste the token anywhere else). Optional: `ALERT_ARMED=1` to also alert new armed setups.
+4. In Railway, open the crossboard service, Variables, and add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (do not paste the token anywhere else). Optional: `ALERT_ARMED=1` to also alert new armed setups. Watchlist messages (tokens within `WATCH_HOURS`, default 24, of a cross, or that crossed in the last day) are on by default; set `ALERT_WATCH=0` to turn them off.
 5. After Railway redeploys, open `/api/telegram-test` on the dashboard URL (add `?token=...` if you set `DASHBOARD_TOKEN`). You should get a test message.
 
 Alerts: one message per new signal on a closed 4H candle (price, stop/invalidation, 5R target, TradingView link). The first scan after each restart only records what exists and sends nothing, so restarts don't spam you.
