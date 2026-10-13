@@ -33,30 +33,33 @@ a{color:var(--accent)}
 <div class="sub" id="meta">loading…</div>
 <div class="bar" id="tabs"></div>
 <div class="card"><table><thead id="head"></thead><tbody id="body"></tbody></table><div id="empty" class="empty" hidden></div></div>
-<p class="note">4H closed candles on MEXC USDT perpetuals. Rule: 100 EMA crossed the 200 within 20 days, price pulled back to the 20 EMA, then closed above the previous 3 candles' high (mirror for shorts). Stop = last 5 candles' extreme ∓ 0.3 ATR, target 5R. Backtest: +0.29R per trade over 4 years on 25 tokens, fees included, with weak years. A screening aid for paper trading, not advice; no orders are placed. The tested rule covered 25 large tokens only.</p>
+<p class="note">4H closed candles on MEXC USDT perpetuals. Rule: 100 EMA crossed the 200 within 20 days, price pulled back to the 20 EMA, then closed above the previous 3 candles' high (mirror for shorts). Stop = last 5 candles' extreme ∓ 0.3 ATR, target 5R. Invalidation: for a signal it is the stop; for an armed setup the would-be stop (a close beyond it means the pullback failed); for a just-crossed token the 200 EMA. Backtest: +0.29R per trade over 4 years on 25 tokens, fees included, with weak years. A screening aid for paper trading, not advice; no orders are placed. The tested rule covered 25 large tokens only.</p>
 </main>
 <script>
 const q=new URLSearchParams(location.search), tok=q.get('token');
 const API='/api/data'+(tok?('?token='+encodeURIComponent(tok)):'');
 const TABS=[
- {k:'signal',t:'Signals',f:r=>r.signal,cols:['symbol','signal','price','stop','target','risk_pct','vol24_m'],hint:'Entry rule met on the last closed 4H candle. Enter at the next 4H open.'},
- {k:'armed',t:'Armed (waiting for breakout)',f:r=>r.armed&&!r.signal,cols:['symbol','armed','price','gap_pct','since_days','vol24_m'],hint:'Cross within 20 days and price at the 20 EMA. Waiting for a 3-candle breakout close.'},
- {k:'approach',t:'About to cross',f:r=>r.group==='APPROACHING',cols:['symbol','direction','price','gap_pct','est_hours','vol24_m'],hint:'100 EMA within 1% of the 200 and closing. Estimated hours are a straight-line guess.'},
- {k:'crossed',t:'Just crossed (20 days)',f:r=>r.group==='JUST CROSSED',cols:['symbol','direction','price','gap_pct','since_days','vol24_m'],hint:'Watch for the pullback to the 20 EMA.'},
+ {k:'signal',t:'Signals',f:r=>r.signal,cols:['symbol','signal','price','stop','target','risk_pct','inval','vol24_m'],hint:'Entry rule met on the last closed 4H candle. Enter at the next 4H open.'},
+ {k:'armed',t:'Armed (waiting for breakout)',f:r=>r.armed&&!r.signal,cols:['symbol','armed','price','inval','gap_pct','since_days','vol24_m'],hint:'Cross within 20 days and price at the 20 EMA. Waiting for a 3-candle breakout close.'},
+ {k:'approach',t:'About to cross',f:r=>r.group==='APPROACHING',cols:['symbol','direction','price','ema100','ema200','gap_pct','est_hours','vol24_m'],hint:'100 EMA within 1% of the 200 and closing. Estimated hours are a straight-line guess.'},
+ {k:'crossed',t:'Just crossed (20 days)',f:r=>r.group==='JUST CROSSED',cols:['symbol','direction','price','inval','gap_pct','since_days','vol24_m'],hint:'Watch for the pullback to the 20 EMA.'},
  {k:'all',t:'All',f:r=>true,cols:['symbol','price','gap_pct','group','direction','armed','vol24_m'],hint:''}];
-const LBL={symbol:'Token',signal:'Signal',price:'Price',stop:'Stop',target:'Target (5R)',risk_pct:'Risk %',vol24_m:'24h vol ($M)',armed:'Armed',gap_pct:'100–200 gap %',since_days:'Days since cross',direction:'Cross',est_hours:'Est. hours',group:'Group'};
+const LBL={symbol:'Token',signal:'Signal',price:'Price',stop:'Stop',target:'Target (5R)',risk_pct:'Risk %',vol24_m:'24h vol ($M)',armed:'Armed',gap_pct:'100–200 gap %',since_days:'Days since cross',direction:'Cross',inval:'Invalidation',ema100:'100 EMA',ema200:'200 EMA',est_hours:'Est. hours',group:'Group'};
 let data=null,tab='signal',sort={k:null,d:1};
 const fmt=(v,k)=>{if(v===null||v===undefined||v==='')return '<span class="muted">–</span>';
+ if(k==='inval')return '';
  if(['signal','armed'].includes(k))return `<span class="${v==='long'?'long':'short'}">${v.toUpperCase()}</span>`;
  if(k==='direction')return `<span class="${v.includes('long')?'long':'short'}">${v}</span>`;
- if(typeof v==='number'){if(['price','stop','target'].includes(k))return v<1?v.toPrecision(4):v.toLocaleString(undefined,{maximumFractionDigits:v<100?4:2});return v}
+ if(typeof v==='number'){if(['price','stop','target','ema100','ema200'].includes(k))return v<1?v.toPrecision(4):v.toLocaleString(undefined,{maximumFractionDigits:v<100?4:2});return v}
  return v};
+const px=v=>v<1?v.toPrecision(4):v.toLocaleString(undefined,{maximumFractionDigits:v<100?4:2});
+const invCell=r=>r.inval_price==null?'<span class="muted">–</span>':`<span title="${r.inval_note}">${r.inval_side} ${px(r.inval_price)} <span class="muted">(${r.inval_dist_pct>0?'+':''}${r.inval_dist_pct}%)</span></span>`;
 function render(){
  const T=TABS.find(x=>x.k===tab);let rows=data.rows.filter(T.f);
  if(sort.k)rows=[...rows].sort((a,b)=>((a[sort.k]??-1e18)>(b[sort.k]??-1e18)?1:-1)*sort.d);
  document.getElementById('tabs').innerHTML=TABS.map(x=>`<button class="tab" aria-pressed="${x.k===tab}" data-k="${x.k}">${x.t}<b>${data.rows.filter(x.f).length}</b></button>`).join('');
  document.getElementById('head').innerHTML='<tr>'+T.cols.map(c=>`<th data-c="${c}">${LBL[c]}</th>`).join('')+'</tr>';
- document.getElementById('body').innerHTML=rows.map(r=>'<tr>'+T.cols.map(c=>`<td>${c==='symbol'?`<a href="https://www.tradingview.com/chart/?symbol=MEXC:${r.symbol}USDT.P" target="_blank" rel="noopener">${r.symbol}</a>`:fmt(r[c],c)}</td>`).join('')+'</tr>').join('');
+ document.getElementById('body').innerHTML=rows.map(r=>'<tr>'+T.cols.map(c=>`<td>${c==='symbol'?`<a href="https://www.tradingview.com/chart/?symbol=MEXC:${r.symbol}USDT.P" target="_blank" rel="noopener">${r.symbol}</a>`:c==='inval'?invCell(r):fmt(r[c],c)}</td>`).join('')+'</tr>').join('');
  const e=document.getElementById('empty');e.hidden=rows.length>0;e.textContent=rows.length?'':'Nothing here right now. '+T.hint;
  document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{tab=b.dataset.k;sort={k:null,d:1};render()});
  document.querySelectorAll('th').forEach(h=>h.onclick=()=>{sort={k:h.dataset.c,d:sort.k===h.dataset.c?-sort.d:-1};render()});

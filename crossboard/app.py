@@ -56,6 +56,18 @@ def analyze(sym, vol, df):
     elif since is not None and since <= XW:
         row.update(group="JUST CROSSED", direction="golden (long)" if g > 0 else "death (short)")
     row["armed"] = "long" if upT and pbL else "short" if dnT and pbS else ""
+    row["ema200"] = float(e200.iloc[-1]); row["ema100"] = float(e100.iloc[-1])
+    inval = side = note = None
+    if sig:
+        inval, side, note = stop, "below" if sig == "long" else "above", "stop: a hit invalidates the trade"
+    elif row["armed"]:
+        side = "below" if row["armed"] == "long" else "above"
+        inval = float(l.iloc[-SW:].min() - BUF * a) if row["armed"] == "long" else float(h.iloc[-SW:].max() + BUF * a)
+        note = "a close beyond this means the pullback failed"
+    elif row["group"] == "JUST CROSSED":
+        side = "below" if g > 0 else "above"; inval = row["ema200"]; note = "a close beyond the 200 EMA means the cross is failing"
+    if inval is not None:
+        row.update(inval_price=inval, inval_side=side, inval_note=note, inval_dist_pct=round((inval - px) / px * 100, 2))
     return row
 
 STATE = {"rows": [], "updated": None, "scanned": 0, "error": None, "scanning": False}
