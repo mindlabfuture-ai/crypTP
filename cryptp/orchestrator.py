@@ -185,3 +185,17 @@ def apply_decision(setup: dict, d: Decision) -> dict | None:
             out[k] = setup[k] * mult
     out["orchestrator"] = {"action": d.action, "size_multiplier": mult}
     return out
+
+
+SMOKE_SETUP = {"id": "smoke-1", "strategy": "sweep_reversal_ladder", "symbol": "BTC/USDT:USDT", "side": "long", "entry": 100000.0,
+               "stop": 99000.0, "targets": [101000.0, 102000.0, 103000.0], "risk_pct": 0.5, "size_usd": 300.0, "mode": "paper",
+               "rationale": "smoke test, not a real signal"}
+
+
+def smoke_context() -> dict:
+    """Fake context with a high-impact event a few hours out (no blackout), so the model has something to weigh."""
+    t = time.time()
+    iso = lambda x: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(x))
+    return {"as_of": iso(t), "blackout": False, "degraded": False,
+            "events": [{"name": "US CPI (YoY)", "ts": iso(t + 3 * 3600), "impact": "high", "forecast": "3.1%", "previous": "3.0%"}],
+            "news": [{"headline": "Bitcoin steady ahead of inflation data", "ts": iso(t - 1800), "source": "smoke", "sentiment": 0.0, "symbols": ["BTC"]}]}

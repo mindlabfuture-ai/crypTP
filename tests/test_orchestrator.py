@@ -67,3 +67,10 @@ def test_missing_context_and_bad_setup(tmp_path):
     o.review(SETUP, None)
     assert '"degraded": true' in c.calls[0]["messages"][0]["content"]
     assert o.review(dict(SETUP, strategy="nope"), CTX).action == "skip"
+
+
+def test_smoke_fixtures_pass_rule_gate(tmp_path):
+    from cryptp.orchestrator import SMOKE_SETUP, smoke_context
+    c = FakeClient({"action": "size_down", "size_multiplier": 0.5, "reasons": ["CPI in 3h"]})
+    d = orch(tmp_path, c).review(SMOKE_SETUP, smoke_context())
+    assert d.source == "model" and c.calls

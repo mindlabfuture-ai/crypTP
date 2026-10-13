@@ -34,3 +34,8 @@ for s in trading_agent.propose_setups():
     sized = apply_decision(s, o.review(s, news_agent.get_context(s["symbol"]), trading_agent.context()))
     if sized: trading_agent.execute(sized)   # paper
 ```
+
+## Smoke test
+`python -m cryptp orchestrate --smoke` sends one fake paper setup (with a CPI release 3h away) to the model and prints the verdict.
+Exits 0 only if the model answered; exits 1 with the reason (e.g. missing key, bad model id) otherwise. On Railway: `railway run python -m cryptp orchestrate --smoke`
+or run it from the service shell. Costs a fraction of a cent.

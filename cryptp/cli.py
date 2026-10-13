@@ -417,12 +417,22 @@ def cmd_webhook(cfg, args):
 def cmd_orchestrate(cfg, args):
     import json
     from .orchestrator import Orchestrator, apply_decision
-    setups = json.load(open(args.setups))
-    ctx = json.load(open(args.context)) if args.context else None
+    if args.smoke:
+        from .orchestrator import SMOKE_SETUP, smoke_context
+        setups, ctx = [SMOKE_SETUP], smoke_context()
+        args.log = "/tmp/orchestrator_smoke.jsonl"
+    elif not args.setups:
+        raise SystemExit("give --setups FILE or --smoke")
+    else:
+        setups = json.load(open(args.setups))
+        ctx = json.load(open(args.context)) if args.context else None
     o = Orchestrator(model=args.model, log_path=args.log)
     for s in (setups if isinstance(setups, list) else [setups]):
         d = o.review(s, ctx)
         print(json.dumps({"decision": d.as_dict(), "sized_setup": apply_decision(s, d)}, indent=1))
+        if args.smoke:
+            print("SMOKE OK: model answered" if d.source == "model" else "SMOKE FAILED: " + "; ".join(d.reasons))
+            raise SystemExit(0 if d.source == "model" else 1)
 
 
 def main():
@@ -485,7 +495,8 @@ def main():
     al.add_argument("--tick", action="store_true", help="run today's check once")
     al.add_argument("--db", default="alerts.db")
     oc = sub.add_parser("orchestrate", help="Opus reviews setups against news context (paper only; needs ANTHROPIC_API_KEY)")
-    oc.add_argument("--setups", required=True, help="JSON file: one setup or a list")
+    oc.add_argument("--setups", help="JSON file: one setup or a list")
+    oc.add_argument("--smoke", action="store_true", help="send one fake paper setup (CPI in 3h) to the model to check key + model; exits 1 on failure")
     oc.add_argument("--context", help="JSON file with the news agent's context")
     oc.add_argument("--model", default=None)
     oc.add_argument("--log", default="state/orchestrator.jsonl")
