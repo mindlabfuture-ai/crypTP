@@ -395,6 +395,17 @@ def cmd_webhook(cfg, args):
     web.run_app(app, port=port)
 
 
+def cmd_orchestrate(cfg, args):
+    import json
+    from .orchestrator import Orchestrator, apply_decision
+    setups = json.load(open(args.setups))
+    ctx = json.load(open(args.context)) if args.context else None
+    o = Orchestrator(model=args.model, log_path=args.log)
+    for s in (setups if isinstance(setups, list) else [setups]):
+        d = o.review(s, ctx)
+        print(json.dumps({"decision": d.as_dict(), "sized_setup": apply_decision(s, d)}, indent=1))
+
+
 def main():
     p = argparse.ArgumentParser(prog="cryptp")
     p.add_argument("--config", default="config.yaml")
@@ -452,9 +463,14 @@ def main():
     al.add_argument("--test", action="store_true", help="send a test message")
     al.add_argument("--tick", action="store_true", help="run today's check once")
     al.add_argument("--db", default="alerts.db")
+    oc = sub.add_parser("orchestrate", help="Opus reviews setups against news context (paper only; needs ANTHROPIC_API_KEY)")
+    oc.add_argument("--setups", required=True, help="JSON file: one setup or a list")
+    oc.add_argument("--context", help="JSON file with the news agent's context")
+    oc.add_argument("--model", default=None)
+    oc.add_argument("--log", default="state/orchestrator.jsonl")
     args = p.parse_args()
     cfg = load_config(args.config)
-    {"scan": cmd_scan, "analyze": cmd_analyze, "run": cmd_run, "webhook": cmd_webhook, "backtest": cmd_backtest, "popular": cmd_popular, "trend": cmd_trend, "dashboard": cmd_dashboard, "screener-d": cmd_screener_d, "fundamentals": cmd_fundamentals, "journal": cmd_journal, "alerts": cmd_alerts}[args.cmd](cfg, args)
+    {"scan": cmd_scan, "analyze": cmd_analyze, "run": cmd_run, "webhook": cmd_webhook, "backtest": cmd_backtest, "popular": cmd_popular, "trend": cmd_trend, "dashboard": cmd_dashboard, "screener-d": cmd_screener_d, "fundamentals": cmd_fundamentals, "journal": cmd_journal, "alerts": cmd_alerts, "orchestrate": cmd_orchestrate}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":
