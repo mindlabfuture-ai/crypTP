@@ -24,7 +24,14 @@ def build_engine(a, s) -> Engine:
     elif a.venue == "bybit-demo":
         from .live import BybitDemoBroker
         broker = BybitDemoBroker(s, armed=True)
-    return Engine(s, st, md.m15, md.h4, broker=broker)
+    eng = Engine(s, st, md.m15, md.h4, broker=broker)
+    if getattr(a, "orchestrator", False) or os.getenv("ORCHESTRATOR_ENABLED", "").lower() == "yes":
+        from ..fundamentals import FundamentalsService
+        from ..orchestrator import Orchestrator, make_reviewer, portfolio_state
+        fund = FundamentalsService()
+        orch = Orchestrator(log_path=Path(s.state_dir) / "orchestrator.jsonl", kill_file=s.kill_file)    # allow_live stays False: live setups are skipped
+        eng.reviewer = make_reviewer(orch, lambda setup: fund.get_context(setup["symbol"]), lambda: portfolio_state(eng.st))
+    return eng
 
 
 def seconds_to_next_bar(now: float | None = None, offset: int = 20) -> float:
@@ -58,6 +65,8 @@ def main(argv=None) -> None:
                     help="paper (default, simulated only) | bybit-demo (orders on Bybit Demo Trading, needs BYBIT_DEMO_API_KEY/SECRET) | "
                          "mexc (REAL orders; also needs live.enabled, CRYPTP_LIVE=yes, MEXC_API_KEY/SECRET)")
     ap.add_argument("--live", action="store_true", help="alias for --venue mexc")
+    ap.add_argument("--orchestrator", action="store_true",
+                    help="have Claude Opus review every setup against the news/calendar before entry (needs ANTHROPIC_API_KEY; or env ORCHESTRATOR_ENABLED=yes)")
     ap.add_argument("--serve", action="store_true", help="also serve /api/trades and /healthz on $PORT (Railway worker); TRADEBOT_TOKEN requires ?token=")
     a = ap.parse_args(argv)
     if a.live:
@@ -75,6 +84,8 @@ def main(argv=None) -> None:
     eng = build_engine(a, s)
     mode = {"paper": "paper", "bybit-demo": "BYBIT DEMO", "mexc": "LIVE MEXC"}[a.venue]
     eng.mode = mode.lower()
+    if eng.reviewer:
+        eng.st.log("orchestrator ON: every setup is reviewed by Claude Opus (skip on any error)")
     if a.serve:
         from .status import serve
         port = int(os.getenv("PORT", "8080"))
