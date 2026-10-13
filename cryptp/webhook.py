@@ -12,7 +12,7 @@ from .signals import parse_signal
 
 
 def create_app(agent, secret: str, dashboard=None, dashboard_token: str = "", journal=None, journal_token: str = "",
-               journal_service=None, screener_d=None, analyst=None) -> web.Application:
+               journal_service=None, screener_d=None, fundamentals=None, analyst=None) -> web.Application:
     if not secret:
         raise ValueError("TV_WEBHOOK_SECRET must be set")
 
@@ -114,6 +114,36 @@ def create_app(agent, secret: str, dashboard=None, dashboard_token: str = "", jo
             return web.json_response({"error": "forbidden"}, status=403)
         return web.json_response(await asyncio.to_thread(screener_d.get), dumps=lambda o: json.dumps(o, default=str))
 
+    async def fund_page(request: web.Request) -> web.Response:
+        if fundamentals is None:
+            return web.Response(status=404, text="fundamentals not enabled")
+        if not _authorised(request):
+            return web.Response(status=403, text="forbidden")
+        from .fundamentals import render_html as render_fund
+        return web.Response(text=render_fund(await asyncio.to_thread(fundamentals.get)), content_type="text/html")
+
+    async def fund_json(request: web.Request) -> web.Response:
+        if fundamentals is None:
+            return web.json_response({"error": "fundamentals not enabled"}, status=404)
+        if not _authorised(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        return web.json_response(await asyncio.to_thread(fundamentals.get), dumps=lambda o: json.dumps(o, default=str))
+
+    async def fund_risk(request: web.Request) -> web.Response:      # compact flag for the trading agent
+        if fundamentals is None:
+            return web.json_response({"error": "fundamentals not enabled"}, status=404)
+        if not _authorised(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        return web.json_response(await asyncio.to_thread(fundamentals.risk), dumps=lambda o: json.dumps(o, default=str))
+
+    async def fund_context(request: web.Request) -> web.Response:   # shape read by the orchestrator (docs/ORCHESTRATOR.md)
+        if fundamentals is None:
+            return web.json_response({"error": "fundamentals not enabled"}, status=404)
+        if not _authorised(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        sym = request.query.get("symbol") or None
+        return web.json_response(await asyncio.to_thread(fundamentals.get_context, sym), dumps=lambda o: json.dumps(o, default=str))
+
     async def scr_old(request: web.Request) -> web.Response:      # candidate C screener was replaced by D; keep old bookmarks working
         raise web.HTTPFound("/screener-d" + (f"?{request.query_string}" if request.query_string else ""))
 
@@ -139,6 +169,8 @@ def create_app(agent, secret: str, dashboard=None, dashboard_token: str = "", jo
     app.add_routes([web.post("/tv", tv), web.get("/health", health), web.get("/", root),
                     web.get("/dashboard", dash_page), web.get("/api/trend", dash_json),
                     web.get("/screener-d", scr_page), web.get("/api/screener-d", scr_json), web.get("/screener-c", scr_old),
+                    web.get("/fundamentals", fund_page), web.get("/api/fundamentals", fund_json), web.get("/api/fundamentals/risk", fund_risk),
+                    web.get("/api/fundamentals/context", fund_context),
                     web.get("/journal", journal_page), web.get("/api/journal", journal_json), web.post("/journal/decide", journal_decide),
                     web.get("/analyst", analyst_page), web.get("/api/analyst", analyst_json)])
     return app
