@@ -1,0 +1,203 @@
+"""The agent loop: one `cycle()` per closed 15m candle. Decisions are deterministic; the simulator is the source of truth in paper mode.
+
+Per coin and cycle: (1) advance any open/pending position through the new closed candles, (2) if the coin is free, look for a Trend Pullback
+Swing signal on the last closed 4H candle, then for a live Sweep Reversal Ladder, (3) size through the risk manager, optionally pass the
+setup to a reviewer (e.g. the orchestrator: returns the setup with a smaller risk_pct, or None to skip), then register it.
+"""
+from __future__ import annotations
+
+import os
+from datetime import datetime, timedelta, timezone
+from typing import Callable
+
+import pandas as pd
+
+from ..candd import CAP, RR as LADDER_RR, WAIT
+from .config import Settings
+from .model import CANCELLED, CLOSED, LADDER, OPEN, PENDING, SWING, Pos
+from .ledger import Ledger
+from .risk import RiskManager
+from .setups import make_setup
+from .signals import ladder_setup, swing_signal
+from .sim import BAR, advance
+from .state import State
+
+Fetch = Callable[[str], pd.DataFrame]
+Reviewer = Callable[[dict], "dict | None"]
+
+
+class NullBroker:
+    """Paper mode: the simulator already did everything, nothing is sent anywhere."""
+    live = False
+
+    def on_new(self, pos: Pos) -> None: ...
+    def on_update(self, pos: Pos) -> None: ...
+    def on_close(self, pos: Pos) -> None: ...
+    def reconcile(self, positions: list[Pos]) -> str | None: return None
+    def supports(self, coin: str) -> bool: return True
+
+
+class Engine:
+    def __init__(self, s: Settings, state: State, fetch15: Fetch, fetch4h: Fetch, broker=None, reviewer: Reviewer | None = None):
+        self.s, self.st, self.fetch15, self.fetch4h = s, state, fetch15, fetch4h
+        self.risk, self.broker, self.reviewer = RiskManager(s), broker or NullBroker(), reviewer
+        self.ledger = Ledger(s.ledger_path or os.getenv("CRYPTP_LEDGER", "paper_ledger.jsonl"), state.dir, s.costs)
+        self.marks: dict[str, float] = {}
+
+    # ---- helpers ----
+    def _say(self, msg: str) -> None:
+        self.st.log(msg)
+
+    def _free(self, coin: str) -> bool:
+        return not any(p.coin == coin and p.active for p in self.st.positions)
+
+    def _sizer(self, pos: Pos, px: float) -> float:
+        qty, why = self.risk.approve(self.st, pos.coin, pos.risk_pct, px, pos.stop, ignore=pos)
+        if qty <= 0:
+            self._say(f"{pos.coin}: swing entry blocked at fill ({why})")
+        return qty
+
+    def _review(self, setup: dict) -> dict | None:
+        if not self.reviewer:
+            return setup
+        out = self.reviewer(setup)
+        if out is None:
+            self._say(f"{setup['symbol']}: {setup['strategy']} skipped by reviewer")
+        return out
+
+    # ---- one pass ----
+    def cycle(self, now: datetime | None = None) -> dict:
+        now = now or datetime.now(timezone.utc)
+        self.st.roll_day(now)
+        bad = self.broker.reconcile([p for p in self.st.positions if p.active])
+        if bad:
+            self.st.halt = f"reconcile: {bad}"
+            self._say(f"HALT {self.st.halt}")
+        stats = dict(coins=0, errors=0, opened=0, closed=0)
+        for coin in self.s.symbols:
+            try:
+                m15, h4 = self.fetch15(coin), self.fetch4h(coin)
+            except Exception as e:                              # one bad symbol must not stop the loop
+                stats["errors"] += 1
+                self._say(f"{coin}: data error {type(e).__name__}: {str(e)[:100]}")
+                continue
+            stats["coins"] += 1
+            self.marks[coin] = float(m15["close"].iloc[-1])
+            self._manage(coin, m15, stats)
+            if self._free(coin) and self.broker.supports(coin):
+                self._look_for_entry(coin, m15, h4, now, stats)
+        halted = self.risk.check_drawdown(self.st)
+        if halted:
+            self._say(f"HALT {halted}")
+        self.st.save()
+        self.ledger.write(self.st, self.marks)
+        return stats
+
+    def _manage(self, coin: str, m15: pd.DataFrame, stats: dict) -> None:
+        for pos in [p for p in self.st.positions if p.coin == coin and p.active]:
+            was = pos.status
+            lines = advance(pos, m15, self.s.costs, self._sizer)
+            for line in lines:
+                self._say(line)
+            if was == PENDING and pos.status == OPEN:
+                stats["opened"] += 1
+            if lines and pos.status == OPEN:                    # a fill (swing entry or more ladder levels): live brokers re-arm stop and target
+                self.broker.on_update(pos)
+            if not pos.active:
+                if pos.status == CLOSED:
+                    self.st.record_close(pos)
+                    self.ledger.add_closed(pos)
+                    stats["closed"] += 1
+                self.broker.on_close(pos)
+        self.st.positions = [p for p in self.st.positions if p.active]
+
+    def _look_for_entry(self, coin: str, m15: pd.DataFrame, h4: pd.DataFrame, now: datetime, stats: dict) -> None:
+        if self.s.swing.enabled and self._try_swing(coin, m15, h4, now):
+            return
+        if self.s.ladder.enabled:
+            self._try_ladder(coin, m15, h4, now)
+
+    def _try_swing(self, coin: str, m15: pd.DataFrame, h4: pd.DataFrame, now: datetime) -> bool:
+        sig = swing_signal(h4, coin, self.s.swing)
+        if not sig:
+            return False
+        key = f"swing:{coin}:{sig.bar_close.isoformat()}"
+        if key in self.st.seen:
+            return False
+        self.st.seen.append(key)
+        self.st.seen = self.st.seen[-2000:]
+        if now - sig.bar_close.to_pydatetime() > timedelta(minutes=30):
+            self._say(f"{coin}: swing signal on the {sig.bar_close:%m-%d %H:%M} candle is stale, not entered")
+            return False
+        risk_pct = self.s.risk.swing_risk_pct
+        qty, why = self.risk.approve(self.st, coin, risk_pct, sig.ref_price, sig.stop)
+        if qty <= 0:
+            self._say(f"{coin}: swing signal blocked ({why})")
+            return False
+        setup = make_setup(key, SWING, coin, sig.side, sig.ref_price, sig.stop, [sig.ref_price + sig.side * self.s.swing.rr * abs(sig.ref_price - sig.stop)],
+                           risk_pct, qty * sig.ref_price, "4H 100/200 cross within 20 days, pullback to the 20 EMA, 3-candle breakout; entry next 4H open")
+        setup = self._review(setup)
+        if setup is None:
+            return False
+        risk_pct = float(setup["risk_pct"])
+        qty, why = self.risk.approve(self.st, coin, risk_pct, sig.ref_price, sig.stop)
+        if qty <= 0:
+            self._say(f"{coin}: swing signal blocked ({why})")
+            return False
+        pos = Pos(id=key, strategy=SWING, coin=coin, side=sig.side, status=PENDING, created=now.isoformat(timespec="seconds"), stop=sig.stop,
+                  rr=self.s.swing.rr, risk_usd=self.st.equity * risk_pct / 100, qty=qty, risk_pct=risk_pct, ref_price=sig.ref_price,
+                  entry_after=sig.bar_close.isoformat(), cap_close=(sig.bar_close + pd.Timedelta(hours=4 * self.s.swing.cap_bars)).isoformat(),
+                  min_risk_pct=self.s.swing.min_risk_pct, last_ts=(sig.bar_close - BAR).isoformat())
+        self.st.positions.append(pos)
+        self._say(f"{coin}: SWING {'LONG' if sig.side > 0 else 'SHORT'} signal, entry at the {sig.bar_close:%m-%d %H:%M} open, stop {sig.stop:.6g} "
+                  f"(ref {sig.ref_price:.6g}), target {setup['targets'][0]:.6g}, risk {risk_pct:.2f}%")
+        self.broker.on_new(pos)
+        for line in advance(pos, m15, self.s.costs, self._sizer):       # fills at once if the entry candle has already closed
+            self._say(line)
+        if pos.status == OPEN:
+            self.broker.on_update(pos)
+        return True
+
+    def _try_ladder(self, coin: str, m15: pd.DataFrame, h4: pd.DataFrame, now: datetime) -> None:
+        setup, row = ladder_setup(m15, h4, coin)
+        if not setup or (setup.side > 0 and not self.s.ladder.allow_long) or (setup.side < 0 and not self.s.ladder.allow_short):
+            return
+        key = f"ladder:{setup.key}"
+        if key in self.st.seen:
+            return
+        self.st.seen.append(key)
+        self.st.seen = self.st.seen[-2000:]
+        if now - setup.fvg_close.to_pydatetime() > timedelta(minutes=self.s.ladder.grace_minutes):
+            self._say(f"{coin}: ladder FVG closed at {setup.fvg_close:%m-%d %H:%M}, too long ago to place resting orders, skipped")
+            return
+        wsum = sum(setup.weights)
+        weights = [w / wsum for w in setup.weights]
+        avg = sum(p * w for p, w in zip(setup.levels, weights))
+        risk_pct = self.s.risk.ladder_risk_pct
+        qty, why = self.risk.approve(self.st, coin, risk_pct, avg, setup.stop)
+        if qty <= 0:
+            self._say(f"{coin}: ladder setup blocked ({why})")
+            return
+        target = avg + setup.side * LADDER_RR * abs(avg - setup.stop)
+        review = self._review(make_setup(key, LADDER, coin, setup.side, avg, setup.stop, [target], risk_pct, qty * avg,
+                                         "weekly sweep + CHoCH + 15m FVG; 4H 100/200 bias and 200 EMA slope aligned; 3-level ladder 1:2:3",
+                                         levels=setup.levels, weights=weights))
+        if review is None:
+            return
+        risk_pct = float(review["risk_pct"])
+        qty, why = self.risk.approve(self.st, coin, risk_pct, avg, setup.stop)
+        if qty <= 0:
+            self._say(f"{coin}: ladder setup blocked ({why})")
+            return
+        pos = Pos(id=key, strategy=LADDER, coin=coin, side=setup.side, status=PENDING, created=now.isoformat(timespec="seconds"), stop=setup.stop,
+                  rr=LADDER_RR, risk_usd=self.st.equity * risk_pct / 100, qty=qty, risk_pct=risk_pct, ref_price=avg, levels=list(setup.levels),
+                  weights=weights, filled=[False] * len(weights), far_edge=setup.far_edge,
+                  valid_until=(setup.fvg_close + WAIT * BAR).isoformat(), cap_bars=CAP, last_ts=(setup.fvg_close - BAR).isoformat())
+        self.st.positions.append(pos)
+        self._say(f"{coin}: LADDER {'LONG' if setup.side > 0 else 'SHORT'} placed levels {[round(x, 6) for x in setup.levels]} stop {setup.stop:.6g} "
+                  f"planned target {target:.6g} qty {qty:.6g} risk {risk_pct:.2f}%")
+        self.broker.on_new(pos)
+        for line in advance(pos, m15, self.s.costs):
+            self._say(line)
+        if pos.status == OPEN:
+            self.broker.on_update(pos)

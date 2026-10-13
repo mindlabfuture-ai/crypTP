@@ -21,6 +21,9 @@ python -m cryptp run --live          # real orders, see safety below
 ```
 Settings live in `config.yaml`. Copy `.env.example` to `.env` and export the keys for authenticated use.
 
+## Trading agent (paper by default)
+`python -m cryptp.tradebot run` executes Trend Pullback Swing and the Sweep Reversal Ladder (candidate D) on MEXC perps with simulated fills, a position and R log, and per-trade / per-day risk limits. `--venue bybit-demo` mirrors the orders on Bybit Demo Trading (play money); real-money MEXC orders are behind four separate switches and untested. See `docs/TRADEBOT.md`.
+
 ## Safety
 - Set `exchange.demo: true` for Bybit Demo Trading (separate demo account, keys from the Demo mode API page; export `BYBIT_DEMO_API_KEY`/`BYBIT_DEMO_API_SECRET`). It overrides `testnet`. Demo fees/funding are not documented as simulated: log fills against the live fee schedule.
 - Default is paper mode on Bybit testnet. Live code is untested against the real exchange: run it on testnet first.

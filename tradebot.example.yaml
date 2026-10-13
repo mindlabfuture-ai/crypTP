@@ -1,0 +1,22 @@
+# Copy to tradebot.yaml. Every key is optional; these are the defaults.
+equity: 1000                 # paper starting equity (USDT)
+state_dir: state/tradebot
+# symbols: [ETH, SOL, SUI]   # default: the 25 coins both strategies were backtested on
+risk:
+  swing_risk_pct: 0.20
+  ladder_risk_pct: 0.20
+  max_daily_loss_pct: 1.0
+  max_open_positions: 6
+  max_open_risk_pct: 1.5
+  max_leverage: 3.0
+  max_gross_leverage: 4.0
+  max_drawdown_r: 15
+costs:
+  fee_rate: 0.0003           # per side
+  slippage_bps: 5
+swing: {enabled: true}
+ladder: {enabled: true}
+live:
+  enabled: false             # real orders also need --live, CRYPTP_LIVE=yes and MEXC_API_KEY/MEXC_API_SECRET
+  max_order_usd: 50
+  leverage: 2

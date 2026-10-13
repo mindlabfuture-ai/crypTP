@@ -1,0 +1,53 @@
+# Trading agent (paper by default)
+
+`cryptp/tradebot/` runs both official strategies on MEXC USDT perpetuals, on closed candles only:
+
+| Strategy | Rule (source of truth) | Risk per trade |
+|---|---|---|
+| **Trend Pullback Swing** | 4H 100/200 EMA cross within 120 candles, pullback to the 20 EMA, close beyond the prior 3 highs/lows, entry next 4H open, stop = 5-candle extreme -/+ 0.3 ATR, 5R, 144-candle cap (`grade1-strategy/final-suggestion.md`, same code path as `scan_4h.py`) | 0.20% of equity |
+| **Sweep Reversal Ladder** (candidate D) | 4H 100/200 bias + 200 EMA slope over 6 bars, previous-week sweep, CHoCH, first displacement 15m FVG, ladder at gap top / halfway / middle sized 1:2:3, stop = sweep extreme -/+ 0.3 ATR, 3R from the **filled average**, 72h cap after the first fill (`cryptp/candd.py`, the screener behind `/screener-d`) | 0.20% of equity if every level fills |
+
+Default universe: the 25 coins both strategies were backtested on (`cryptp.candd.SYMBOLS`). Wider lists are untested.
+
+## Run
+
+```
+python -m cryptp.tradebot once      # one cycle (good for cron / a first look)
+python -m cryptp.tradebot run       # loop: a cycle a few seconds after every 15m close
+python -m cryptp.tradebot status    # equity, open/pending trades, win rate, avg R per strategy
+python -m cryptp.tradebot resume    # clear a drawdown/reconcile halt after you have looked at it
+```
+Settings: copy `tradebot.example.yaml` to `tradebot.yaml`. Everything has a default; the file only overrides.
+State lives in `state/tradebot/` (`state.json`, `trades.csv`, `events.log`), safe to kill and restart. Create a file named `KILL` to stop all new entries.
+
+## Paper fills (what is simulated)
+- Swing: market entry at the 4H open of the entry candle (15m candle that starts when the signal candle closes), stop first if a candle touches both stop and target, gap through the stop fills at the open.
+- Ladder: resting limits fill when a 15m low/high reaches them, only while the ladder is valid (16 bars after the FVG) and no close is beyond the far edge of the gap; the target and R follow the filled average. Replayed over 21 historical setups this matches the screener's own trade walk-through exactly (same exits, same R).
+- Costs: 0.03% fee per side, 5 bps slippage on market entries and stop/time-cap exits (backtests: 0.06% round trip, 0.05% per side). Funding is not simulated (the analyst estimates it).
+- A signal or ladder older than 30 / 10 minutes when the agent sees it (it was down) is logged and skipped, never back-filled.
+
+## Risk limits (deterministic code, `risk.py`; every entry passes them)
+Per trade 0.20%; daily realized loss stops new entries at 1.0% of day-start equity; at most 6 open or pending trades, one per coin across both strategies; summed open risk at most 1.5% of equity; position notional at most 3x equity and total gross at most 4x (this shrinks size, never the stop); drawdown of 15R from the cumulative-R peak halts new entries until `resume` (the strategy notes say to re-evaluate there). All overridable in `tradebot.yaml`.
+
+## Hooks for the other agents
+- **Orchestrator (PR #12).** Before registering any trade the engine builds a setup dict in the format of `docs/ORCHESTRATOR.md` (`id, strategy: trend_pullback_swing|sweep_reversal_ladder, symbol: "ETH/USDT:USDT", side, entry, stop, targets[], risk_pct, size_usd, mode: "paper", rationale, ts`; the ladder also carries `levels` and `weights`) and passes it to an optional `reviewer(setup) -> setup | None`. Wire it as `Engine(..., reviewer=lambda s: apply_decision(s, orch.review(s, news_ctx)))`: it may only return the setup with a smaller `risk_pct`, or `None` to skip. The risk limits run again on the reduced size. Differences from that doc: `entry` for a swing is the signal candle's close (the real fill is the next open); `id` is stable per setup (`swing:ETH:<4H close>`, `ladder:ETH:<CHoCH time>`).
+- **Financial analyst (PR #14).** After every cycle the agent rewrites `paper_ledger.jsonl` (path: `ledger_path` or env `CRYPTP_LEDGER`) with `deposit`, `mark` and `trade` events: `id` = setup id, `stop_px` so R works, `entry_liquidity`/`exit_liquidity`, `intended_*` prices so slippage is measured, and actual simulated fees. It is **rewritten, not appended**, so a trade is never counted twice when it moves from open to closed; the format is otherwise exactly the analyst's.
+
+## Bybit Demo Trading (the current execution venue)
+`python -m cryptp.tradebot run --venue bybit-demo` mirrors every paper decision as orders on Bybit Demo Trading (play money, `api-demo.bybit.com`). You provide demo keys created in the Bybit demo account: `BYBIT_DEMO_API_KEY` / `BYBIT_DEMO_API_SECRET` (the same names the `exchange.demo` mode in PR #17 uses; mainnet keys are never read). Each entry carries an exchange-side `stopLoss`; ladder fills re-arm a reduce-only take profit at 3R of the filled average; the agent refuses to start if the exchange object does not point at the demo host, flattens and writes `KILL` if a stop is not visible, and halts on positions it does not manage.
+- Signals still come from MEXC candles, the basis of both backtests. Bybit prices differ slightly and coins Bybit does not list are skipped (logged nowhere, no order). A Bybit-candle data source is a possible follow-up.
+- Not yet run against a real demo account: first run it for one cycle with `max_order_usd` low and check the first stop on the position in the Bybit demo UI.
+- `--venue mexc` (alias `--live`) is the old real-money path below and keeps its four gates.
+
+## Going live on MEXC (off by default; nothing here has touched the real exchange)
+Live orders exist in `live.py` but the class cannot be constructed unless **all four** hold: `--venue mexc` (or `--live`) on the command line, `live.enabled: true` in `tradebot.yaml`, env `CRYPTP_LIVE=yes`, env `MEXC_API_KEY` + `MEXC_API_SECRET`. What you need to provide:
+1. A MEXC futures API key with **trade permission only** (no withdrawal), IP-whitelisted to wherever this runs.
+2. A dedicated small account or sub-account; start `live.max_order_usd` at 10-50 USDT.
+3. Run paper for a few weeks first. The notes' rule: stop and re-evaluate if the average is below 0R after 100 trades or drawdown passes 15R.
+4. A first live smoke test with one tiny order, watched by you, because `live.py` is **untested against MEXC**: it was only run against a fake exchange. Specifically unverified: that MEXC accepts `stopLossPrice` on swap orders through ccxt, the contract-size conversion, and the isolated-margin call. The code fails closed (flattens and writes `KILL` if a swing entry's stop is not visible, raises on any order error, halts if the exchange holds a position the agent does not know).
+5. Decide whether the agent may use the exchange-attached stop alone. Between 15m cycles the agent does not watch prices; the exchange-side stop is the only protection in live mode.
+
+## Limits you should know
+- The edge is small and uneven (swing +0.29R over 4 years incl. a losing 2022; ladder ~+0.43R from one year, an upper estimate). Costs here are slightly harsher than the backtests', so expect lower paper numbers.
+- Stops/targets are checked on 15m candles, finer than the 4H backtest, so ties are resolved by the stop-first rule at a finer grain.
+- Both strategies can hold positions in correlated coins at once; the open-risk cap is what limits that.
