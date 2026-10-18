@@ -80,6 +80,7 @@ class Settings:
     kill_file: str = "KILL"
     ledger_path: str = ""               # analyst ledger; empty = env CRYPTP_LEDGER or paper_ledger.jsonl
     ledger_in_state: bool = False       # keep the ledger inside state_dir (an instance that must share nothing with another)
+    scorecard: bool = False             # show the R scorecard (avg R with error range, win rate vs breakeven, drawdown) on the dashboard
     title: str = "Paper trading monitor"  # dashboard heading
     orchestrator_allowed: bool = True   # False: ignore ORCHESTRATOR_ENABLED / --orchestrator (no BRAINER review of this instance's entries)
     risk: Risk = field(default_factory=Risk)

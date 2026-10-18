@@ -559,3 +559,21 @@ def test_strategy_a_profile_loads():
     s = load_settings("strategy-a.yaml")
     assert s.risk.max_trades_per_day == 25 and s.risk.fixed_notional_usd == 5.0 and s.equity == 100
     assert not s.ladder.enabled and s.swing.enabled and not s.orchestrator_allowed and s.ledger_in_state
+
+
+def test_scorecard_stats_and_dashboard_section(tmp_path):
+    from cryptp.tradebot.dashboard import NewsCache, build_dashboard, render
+    from cryptp.tradebot.scorecard import compute
+    s = Settings(state_dir=str(tmp_path), kill_file=str(tmp_path / "KILL"), ledger_path=str(tmp_path / "l.jsonl"))
+    s.scorecard = True
+    s.swing.rr = 3.0
+    assert compute(s, tmp_path, None)["trades"] == 0
+    (tmp_path / "trades.csv").write_text("id,strategy,coin,side,opened_at,closed_at,entry,exit_price,exit_reason,qty,pnl_usd,fees_usd,r\n" +
+                                         "".join(f"{i},swing,X,long,,,1,1,stop,1,0,0,{r}\n" for i, r in enumerate([3.0, -1.0, -1.0, -1.0, 3.0])))
+    c = compute(s, tmp_path, None)
+    assert c["trades"] == 5 and c["avg_r"] == pytest.approx(0.6) and c["win_pct"] == 40.0 and c["profit_factor"] == pytest.approx(2.0)
+    assert c["max_dd_r"] == pytest.approx(3.0) and c["breakeven_win_pct"] == 25.0
+    html = render(build_dashboard(s, type("N", (), {"get": lambda self: dict(status="CLEAR", reason="", headlines=[])})()))
+    assert "Scorecard" in html
+    s.scorecard = False
+    assert build_dashboard(s, type("N", (), {"get": lambda self: dict(status="CLEAR", reason="", headlines=[])})())["scorecard"] is None

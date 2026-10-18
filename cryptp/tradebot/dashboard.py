@@ -91,6 +91,22 @@ def analyst_section(s: Settings) -> dict | None:
         return dict(error=f"{type(e).__name__}: {str(e)[:120]}")
 
 
+_COMPARE = None
+
+
+def scorecard_section(s: Settings, sd: Path, status) -> dict | None:
+    global _COMPARE
+    if not s.scorecard:
+        return None
+    from .scorecard import Compare, compute
+    _COMPARE = _COMPARE or Compare()
+    try:
+        raw = _read_json(sd / "state.json") or {}
+        return dict(compute(s, sd, raw.get("created")), compare=_COMPARE.get())
+    except Exception as e:
+        return dict(error=f"{type(e).__name__}: {str(e)[:120]}")
+
+
 def build_dashboard(s: Settings, news: NewsCache) -> dict:
     sd = Path(s.state_dir)
     status = _read_json(sd / "status.json")
@@ -101,7 +117,7 @@ def build_dashboard(s: Settings, news: NewsCache) -> dict:
         usage = dict(open_positions=len(status["open"]), open_risk_pct=round(open_risk, 3),
                      day_loss_pct=round(max(0.0, -100 * status["day_pnl"] / (status["equity"] - status["day_pnl"])), 3) if status["equity"] - status["day_pnl"] else 0.0,
                      drawdown_r=round(status["peak_r"] - status["cum_r"], 2), trades_today=status.get("day_entries", 0))
-    return dict(status=status, limits=limits, usage=usage, orchestrator=orchestrator_section(sd, s.orchestrator_allowed), title=s.title, news=news.get(), analyst=analyst_section(s),
+    return dict(status=status, limits=limits, usage=usage, orchestrator=orchestrator_section(sd, s.orchestrator_allowed), title=s.title, scorecard=scorecard_section(s, sd, status), news=news.get(), analyst=analyst_section(s),
                 kill_switch=Path(s.kill_file).exists(), watchlist_mode="auto" if s.symbols == "auto" else "fixed")
 
 
@@ -161,6 +177,26 @@ def render(d: dict, now: str = "") -> str:
                  card("Today", _n(st["day_pnl"], "{:+,.2f}"), _cls(st["day_pnl"])) + card("Total R", _n(st["cum_r"], "{:+.2f}"), _cls(st["cum_r"])) +
                  card("Closed trades", str(a["trades"])) + card("Win rate", _n(a["win_pct"], "{:.0f}%")) + card("Avg R", _n(a["avg_r"], "{:+.2f}"), _cls(a["avg_r"])) +
                  card("Open / pending", str(len(st["open"]))) + "</div>")
+    sc = d.get("scorecard")
+    if sc and "error" not in sc:
+        bl, n = sc["baseline"], sc["trades"]
+        ci = f" ± {sc['ci95']:.2f}" if sc.get("ci95") is not None else ""
+        b.append("<h2>Scorecard <span class=mute>(in R, net of fees and slippage)</span></h2><div class=cards>" +
+                 card("Trades", str(n), "") + card("Avg R (95% range)", (_n(sc.get("avg_r"), "{:+.2f}") + ci) if n else "-", _cls(sc.get("avg_r"))) +
+                 card("Win rate", _n(sc.get("win_pct"), "{:.1f}%") + f" <span class=mute>(breakeven {sc['breakeven_win_pct']}%)</span>") +
+                 card("Profit factor", _n(sc.get("profit_factor"), "{:.2f}")) + card("Max drawdown", _n(sc.get("max_dd_r"), "{:.1f}R")) +
+                 card("Total R", _n(sc.get("total_r"), "{:+.1f}"), _cls(sc.get("total_r"))) +
+                 card("Entries / day", f"{_n(sc.get('trades_per_day'), '{:.1f}')} <span class=mute>(cap {sc['max_trades_per_day']})</span>") + "</div>")
+        if sc.get("verdict"):
+            b.append(f"<div class=sub>Reading: {e(sc['verdict'])}. Under about 100 trades the range is as wide as the edge; 300 or more gives a usable read.</div>")
+        b.append(f"<div class=sub>Original rule (backtest, {bl['trades']} trades): avg {bl['avg_r']:+.2f}R, win {bl['win_pct']}%, profit factor {bl['profit_factor']}, "
+                 f"max drawdown {bl['max_dd_r']}R. This instance uses looser, untested filters, so a gap from these numbers is expected.</div>")
+        cp = sc.get("compare")
+        if cp and cp.get("error"):
+            b.append(f"<div class=sub>{e(cp['name'])} comparison unavailable: {e(cp['error'])}</div>")
+        elif cp:
+            b.append(f"<div class=sub>{e(cp['name'])} swing trades, same rule at default filters, since it started (not date-matched): {cp['trades']} trades, "
+                     f"avg {_n(cp.get('avg_r'), '{:+.2f}')}R, win {_n(cp.get('win_pct'), '{:.0f}%')}, total {_n(cp.get('total_r'), '{:+.1f}')}R.</div>")
     an = d["analyst"]
     if an and "error" not in an:
         c, p, x = an["costs"], an["pnl"], an["exposure"]
