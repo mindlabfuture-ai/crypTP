@@ -21,6 +21,8 @@ class Risk:
     max_gross_leverage: float = 4.0       # cap on total notional of open + pending / equity
     max_drawdown_r: float = 15.0          # peak-to-trough of cumulative R: halt new entries (spec: re-evaluate past 15R)
     min_trades_halt_check: int = 1
+    max_trades_per_day: int = 0           # 0 = no cap; else at most this many new entries per UTC day (a hard limit)
+    fixed_notional_usd: float = 0.0       # 0 = size from risk_pct; else every position is exactly this many USDT of notional (a hard limit)
 
 
 @dataclass
@@ -77,11 +79,22 @@ class Settings:
     state_dir: str = "state/tradebot"
     kill_file: str = "KILL"
     ledger_path: str = ""               # analyst ledger; empty = env CRYPTP_LEDGER or paper_ledger.jsonl
+    ledger_in_state: bool = False       # keep the ledger inside state_dir (an instance that must share nothing with another)
+    title: str = "Paper trading monitor"  # dashboard heading
+    orchestrator_allowed: bool = True   # False: ignore ORCHESTRATOR_ENABLED / --orchestrator (no BRAINER review of this instance's entries)
     risk: Risk = field(default_factory=Risk)
     costs: Costs = field(default_factory=Costs)
     swing: Swing = field(default_factory=Swing)
     ladder: Ladder = field(default_factory=Ladder)
     live: Live = field(default_factory=Live)
+
+
+def ledger_file(s: Settings) -> str:
+    if s.ledger_path:
+        return s.ledger_path
+    if s.ledger_in_state:
+        return str(Path(s.state_dir) / "paper_ledger.jsonl")
+    return os.getenv("CRYPTP_LEDGER", "paper_ledger.jsonl")
 
 
 def _fill(obj, data: dict):

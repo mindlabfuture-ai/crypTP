@@ -1,0 +1,27 @@
+# Strategy A paper instance: Trend Pullback Swing only, aggressive, fixed 2 USDT per trade, at most 25 new entries per UTC day.
+# Own state, equity and ledger (nothing shared with the main TRADER). Paper only: no live section, no BRAINER review.
+title: "Strategy A paper trading (aggressive)"
+equity: 100                  # own paper account (USDT), independent of the main TRADER
+state_dir: state/strategy-a  # on Railway TRADEBOT_STATE_DIR points this at the instance's own volume
+ledger_in_state: true
+orchestrator_allowed: false  # no BRAINER downsizing or skipping
+symbols: auto
+universe: {top: 150, min_volume_usd: 2000000, refresh_minutes: 60}
+risk:
+  max_trades_per_day: 25     # hard limit
+  fixed_notional_usd: 2.0    # hard limit: every position is exactly 2 USDT of notional
+  max_open_positions: 25
+  max_open_risk_pct: 100     # per-trade risk is tiny at 2 USDT, so the portfolio risk cap is not what limits this instance
+  max_daily_loss_pct: 5.0
+  max_leverage: 3.0
+  max_gross_leverage: 4.0    # 25 x 2 USDT = 50 USDT notional against 100 equity
+  max_drawdown_r: 40         # the backtest's own peak-to-trough was about 94R, so the main bot's 15R halt would fire early
+swing:
+  enabled: true
+  rr: 3.0                    # backtested rule uses 5R; a nearer target fills more often
+  cross_window: 240          # 100/200 cross within 40 days instead of 20
+  pullback_bars: 12          # pullback to the 20 EMA within 12 candles instead of 8
+  pullback_tol_atr: 0.5      # within 0.5 ATR of the 20 EMA instead of 0.25
+  breakout_bars: 2           # close above the high of the previous 2 candles instead of 3
+  min_risk_pct: 0.15
+ladder: {enabled: false}

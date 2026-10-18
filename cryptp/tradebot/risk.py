@@ -16,8 +16,13 @@ class RiskManager:
             return f"kill file {self.kill} present"
         return st.halt or None
 
+    def day_cap_hit(self, st: "State") -> bool:
+        cap = self.s.risk.max_trades_per_day
+        return cap > 0 and st.day_entries >= cap
+
     def approve(self, st: "State", coin: str, risk_pct: float, entry: float, stop: float, ignore: Pos | None = None) -> tuple[float, str]:
-        """Returns (quantity, why). Quantity 0 means the entry is refused and `why` says which limit blocked it."""
+        """Returns (quantity, why). Quantity 0 means the entry is refused and `why` says which limit blocked it.
+        Not checked here: the per-day trade cap, which counts a signal once when it is registered (see Engine.day_cap_hit), not again at its fill."""
         r = self.s.risk
         why = self.halted(st)
         if why:
@@ -33,10 +38,11 @@ class RiskManager:
         per_unit = abs(entry - stop)
         if per_unit <= 0 or entry <= 0:
             return 0.0, "invalid stop distance"
-        risk_usd = eq * risk_pct / 100
+        fixed = r.fixed_notional_usd
+        risk_usd = fixed / entry * per_unit if fixed > 0 else eq * risk_pct / 100
         if sum(p.risk_usd for p in active) + risk_usd > eq * r.max_open_risk_pct / 100 + 1e-9:
             return 0.0, f"open risk limit ({r.max_open_risk_pct}% of equity)"
-        qty = risk_usd / per_unit
+        qty = fixed / entry if fixed > 0 else risk_usd / per_unit
         qty = min(qty, eq * r.max_leverage / entry)                     # per-position leverage cap shrinks the size, never the stop
         gross = sum(p.qty * (p.entry or p.ref_price) for p in active)
         room = eq * r.max_gross_leverage - gross

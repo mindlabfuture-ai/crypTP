@@ -21,6 +21,7 @@ class State:
     day: str = ""
     day_start_equity: float = 0.0
     day_pnl: float = 0.0
+    day_entries: int = 0
     cum_r: float = 0.0
     peak_r: float = 0.0
     halt: str = ""
@@ -49,7 +50,7 @@ class State:
     def roll_day(self, now: datetime) -> None:
         today = now.astimezone(timezone.utc).strftime("%Y-%m-%d")
         if today != self.day:
-            self.day, self.day_start_equity, self.day_pnl = today, self.equity, 0.0
+            self.day, self.day_start_equity, self.day_pnl, self.day_entries = today, self.equity, 0.0, 0
 
     def record_close(self, p: Pos) -> None:
         self.equity += p.pnl_usd

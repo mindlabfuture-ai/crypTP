@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 
 from ..candd import CAP, RR as LADDER_RR, NONCRYPTO, SYMBOLS, WAIT, fetch_universe
-from .config import Settings
+from .config import Settings, ledger_file
 from .model import CANCELLED, CLOSED, LADDER, OPEN, PENDING, SWING, Pos
 from .ledger import Ledger
 from .risk import RiskManager
@@ -51,7 +51,7 @@ class Engine:
         self.workers = workers
         self.coins_scanned = 0
         self.risk, self.broker, self.reviewer = RiskManager(s), broker or NullBroker(), reviewer
-        self.ledger = Ledger(s.ledger_path or os.getenv("CRYPTP_LEDGER", "paper_ledger.jsonl"), state.dir, s.costs)
+        self.ledger = Ledger(ledger_file(s), state.dir, s.costs)
         self.marks: dict[str, float] = {}
         self.mode = "paper"
 
@@ -67,6 +67,18 @@ class Engine:
         if qty <= 0:
             self._say(f"{pos.coin}: swing entry blocked at fill ({why})")
         return qty
+
+    def _day_cap(self, coin: str, what: str) -> bool:
+        if self.risk.day_cap_hit(self.st):
+            self._say(f"{coin}: {what} blocked (daily trade cap {self.s.risk.max_trades_per_day} reached)")
+            return True
+        return False
+
+    def _fixed_risk_pct(self, risk_pct: float, qty: float, entry: float, stop: float) -> float:
+        """With a fixed notional the risk is whatever the stop distance makes it, as a % of equity (used for the position's risk budget and display)."""
+        if self.s.risk.fixed_notional_usd > 0 and self.st.equity > 0:
+            return qty * abs(entry - stop) / self.st.equity * 100
+        return risk_pct
 
     def _review(self, setup: dict) -> dict | None:
         if not self.reviewer:
@@ -171,11 +183,14 @@ class Engine:
         if now - sig.bar_close.to_pydatetime() > timedelta(minutes=30):
             self._say(f"{coin}: swing signal on the {sig.bar_close:%m-%d %H:%M} candle is stale, not entered")
             return False
+        if self._day_cap(coin, "swing signal"):
+            return False
         risk_pct = self.s.risk.swing_risk_pct
         qty, why = self.risk.approve(self.st, coin, risk_pct, sig.ref_price, sig.stop)
         if qty <= 0:
             self._say(f"{coin}: swing signal blocked ({why})")
             return False
+        risk_pct = self._fixed_risk_pct(risk_pct, qty, sig.ref_price, sig.stop)
         setup = make_setup(key, SWING, coin, sig.side, sig.ref_price, sig.stop, [sig.ref_price + sig.side * self.s.swing.rr * abs(sig.ref_price - sig.stop)],
                            risk_pct, qty * sig.ref_price, "4H 100/200 cross within 20 days, pullback to the 20 EMA, 3-candle breakout; entry next 4H open")
         setup = self._review(setup)
@@ -186,11 +201,13 @@ class Engine:
         if qty <= 0:
             self._say(f"{coin}: swing signal blocked ({why})")
             return False
+        risk_pct = self._fixed_risk_pct(risk_pct, qty, sig.ref_price, sig.stop)
         pos = Pos(id=key, strategy=SWING, coin=coin, side=sig.side, status=PENDING, created=now.isoformat(timespec="seconds"), stop=sig.stop,
                   rr=self.s.swing.rr, risk_usd=self.st.equity * risk_pct / 100, qty=qty, risk_pct=risk_pct, ref_price=sig.ref_price,
                   entry_after=sig.bar_close.isoformat(), cap_close=(sig.bar_close + pd.Timedelta(hours=4 * self.s.swing.cap_bars)).isoformat(),
                   min_risk_pct=self.s.swing.min_risk_pct, last_ts=(sig.bar_close - BAR).isoformat())
         self.st.positions.append(pos)
+        self.st.day_entries += 1
         self._say(f"{coin}: SWING {'LONG' if sig.side > 0 else 'SHORT'} signal, entry at the {sig.bar_close:%m-%d %H:%M} open, stop {sig.stop:.6g} "
                   f"(ref {sig.ref_price:.6g}), target {setup['targets'][0]:.6g}, risk {risk_pct:.2f}%")
         self.broker.on_new(pos)
@@ -215,11 +232,14 @@ class Engine:
         wsum = sum(setup.weights)
         weights = [w / wsum for w in setup.weights]
         avg = sum(p * w for p, w in zip(setup.levels, weights))
+        if self._day_cap(coin, "ladder setup"):
+            return
         risk_pct = self.s.risk.ladder_risk_pct
         qty, why = self.risk.approve(self.st, coin, risk_pct, avg, setup.stop)
         if qty <= 0:
             self._say(f"{coin}: ladder setup blocked ({why})")
             return
+        risk_pct = self._fixed_risk_pct(risk_pct, qty, avg, setup.stop)
         target = avg + setup.side * LADDER_RR * abs(avg - setup.stop)
         review = self._review(make_setup(key, LADDER, coin, setup.side, avg, setup.stop, [target], risk_pct, qty * avg,
                                          "weekly sweep + CHoCH + 15m FVG; 4H 100/200 bias and 200 EMA slope aligned; 3-level ladder 1:2:3",
@@ -231,11 +251,13 @@ class Engine:
         if qty <= 0:
             self._say(f"{coin}: ladder setup blocked ({why})")
             return
+        risk_pct = self._fixed_risk_pct(risk_pct, qty, avg, setup.stop)
         pos = Pos(id=key, strategy=LADDER, coin=coin, side=setup.side, status=PENDING, created=now.isoformat(timespec="seconds"), stop=setup.stop,
                   rr=LADDER_RR, risk_usd=self.st.equity * risk_pct / 100, qty=qty, risk_pct=risk_pct, ref_price=avg, levels=list(setup.levels),
                   weights=weights, filled=[False] * len(weights), far_edge=setup.far_edge,
                   valid_until=(setup.fvg_close + WAIT * BAR).isoformat(), cap_bars=CAP, last_ts=(setup.fvg_close - BAR).isoformat())
         self.st.positions.append(pos)
+        self.st.day_entries += 1
         self._say(f"{coin}: LADDER {'LONG' if setup.side > 0 else 'SHORT'} placed levels {[round(x, 6) for x in setup.levels]} stop {setup.stop:.6g} "
                   f"planned target {target:.6g} qty {qty:.6g} risk {risk_pct:.2f}%")
         self.broker.on_new(pos)

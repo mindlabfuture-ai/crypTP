@@ -25,7 +25,7 @@ def build_engine(a, s) -> Engine:
         from .live import BybitDemoBroker
         broker = BybitDemoBroker(s, armed=True)
     eng = Engine(s, st, md.m15, md.h4, broker=broker)
-    if getattr(a, "orchestrator", False) or os.getenv("ORCHESTRATOR_ENABLED", "").lower() == "yes":
+    if s.orchestrator_allowed and (getattr(a, "orchestrator", False) or os.getenv("ORCHESTRATOR_ENABLED", "").lower() == "yes"):
         from ..fundamentals import FundamentalsService
         from ..orchestrator import Orchestrator, make_reviewer, portfolio_state
         fund = FundamentalsService()

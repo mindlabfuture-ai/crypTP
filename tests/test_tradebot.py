@@ -524,3 +524,38 @@ def test_dashboard_without_data(tmp_path):
     s = Settings(state_dir=str(tmp_path), kill_file=str(tmp_path / "KILL"), ledger_path=str(tmp_path / "none.jsonl"))
     page = render(build_dashboard(s, NewsCache(Boom())))
     assert "No cycle has finished" in page and "UNKNOWN" in page
+
+
+# ---- Strategy A instance: fixed notional and daily trade cap ----
+def test_fixed_notional_sizing_ignores_risk_pct(tmp_path):
+    s = Settings(state_dir=str(tmp_path), kill_file=str(tmp_path / "KILL"))
+    s.risk.fixed_notional_usd, s.risk.max_open_risk_pct = 2.0, 100.0
+    qty, why = RiskManager(s).approve(State.load(s.state_dir, 100.0), "X", 0.2, 50.0, 49.0)
+    assert why == "ok" and qty == pytest.approx(2.0 / 50.0)
+
+
+def test_daily_trade_cap_blocks_extra_entries_and_resets_next_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(eng_mod, "swing_signal", lambda h4, coin, p: sig())
+    feed = Feed(candles([(100, 100.5, 99.5, 100)], start=T0 - BAR))
+    e, s = make_engine(tmp_path, feed)
+    s.risk.max_trades_per_day = 1
+    s.risk.fixed_notional_usd = 2.0
+    now = (T0 + pd.Timedelta(minutes=1)).to_pydatetime()
+    e.st.roll_day(now)
+    e.st.day_entries = 1                                     # already at the cap today
+    e.cycle(now)
+    assert e.st.positions == [] and e.st.day_entries == 1
+    e.st.day_entries = 0
+    e.st.seen.clear()
+    e.cycle(now)
+    assert len(e.st.positions) == 1 and e.st.day_entries == 1
+    p = e.st.positions[0]
+    assert p.qty == pytest.approx(2.0 / 100.0) and p.risk_pct == pytest.approx(0.02 * 2.0 / e.st.equity * 100)
+    e.st.roll_day(now + pd.Timedelta(days=1))
+    assert e.st.day_entries == 0
+
+
+def test_strategy_a_profile_loads():
+    s = load_settings("strategy-a.yaml")
+    assert s.risk.max_trades_per_day == 25 and s.risk.fixed_notional_usd == 2.0 and s.equity == 100
+    assert not s.ladder.enabled and s.swing.enabled and not s.orchestrator_allowed and s.ledger_in_state

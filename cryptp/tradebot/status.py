@@ -40,7 +40,7 @@ def build_status(st: State, marks: dict[str, float], mode: str, symbols: list[st
         rs[name] = dict(trades=len(r), win_pct=round(100 * sum(v > 0 for v in r) / len(r), 1) if r else None,
                         avg_r=round(sum(r) / len(r), 3) if r else None, total_r=round(sum(r), 2))
     return dict(updated=datetime.now(timezone.utc).isoformat(timespec="seconds"), mode=mode, symbols=len(symbols), equity=round(st.equity, 2),
-                start_equity=round(st.start_equity, 2), day_pnl=round(st.day_pnl, 2), cum_r=round(st.cum_r, 2), peak_r=round(st.peak_r, 2),
+                start_equity=round(st.start_equity, 2), day_pnl=round(st.day_pnl, 2), day_entries=st.day_entries, cum_r=round(st.cum_r, 2), peak_r=round(st.peak_r, 2),
                 halt=st.halt or None, watchlist=list(symbols), open=opened, stats=rs, recent=closed[-30:][::-1])
 
 
