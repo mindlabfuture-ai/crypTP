@@ -557,5 +557,5 @@ def test_daily_trade_cap_blocks_extra_entries_and_resets_next_day(tmp_path, monk
 
 def test_strategy_a_profile_loads():
     s = load_settings("strategy-a.yaml")
-    assert s.risk.max_trades_per_day == 25 and s.risk.fixed_notional_usd == 2.0 and s.equity == 100
+    assert s.risk.max_trades_per_day == 25 and s.risk.fixed_notional_usd == 5.0 and s.equity == 100
     assert not s.ladder.enabled and s.swing.enabled and not s.orchestrator_allowed and s.ledger_in_state

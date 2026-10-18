@@ -63,7 +63,7 @@ Live orders exist in `live.py` but the class cannot be constructed unless **all 
 
 ## Strategy A instance (separate paper account)
 A second, independent copy of the agent that paper-trades only the Trend Pullback Swing (Strategy A), with an aggressive profile. It shares no state with TRADER: its own equity (100 USDT), positions, trades, ledger and dashboard. Settings are in `strategy-a.yaml`; run `python -m cryptp.tradebot run --serve --config strategy-a.yaml`.
-- **Hard limits:** at most 25 new entries per UTC day (`risk.max_trades_per_day`) and every position is exactly 2 USDT of notional (`risk.fixed_notional_usd`). The risk per trade then follows from the stop distance and is shown on the dashboard.
+- **Hard limits:** at most 25 new entries per UTC day (`risk.max_trades_per_day`) and every position is exactly 5 USDT of notional (`risk.fixed_notional_usd`). The risk per trade then follows from the stop distance and is shown on the dashboard.
 - **Aggressive:** looser entry filters (cross within 40 days, pullback within 12 candles and 0.5 ATR, 2-candle breakout, 3R target), 25 open positions, a 40R drawdown halt. These loosened settings are **not backtested**; the +0.27R / 28.5% win rate / 1,483 trades (2022-09 to 2026-10, 25 coins) is the original rule's result.
 - **No BRAINER:** `orchestrator_allowed: false` ignores `ORCHESTRATOR_ENABLED`. Paper only: the profile has no live section, and the Railway start command has no `--venue`.
 - **Railway:** a new service from this repo, Config file path `deploy/strategy-a/railway.json`, its own Volume at `/data` and variables `TRADEBOT_STATE_DIR=/data/strategy-a`, `TRADEBOT_TOKEN=<random>`. Do not reuse TRADER's volume. Its dashboard is the service's own `/` page.
