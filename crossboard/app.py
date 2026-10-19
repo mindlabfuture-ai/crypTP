@@ -4,7 +4,7 @@ Background thread scans the top perps by 24h volume every REFRESH_MIN minutes (c
   GET /            the dashboard page
   GET /api/data    JSON snapshot
   GET /daytrade    1H day-trade tab (daytrade.py), JSON at /api/daytrade
-  GET /pinbar      Golden pin bar short tab (pinbar.py, 4H, the 25 backtest coins), JSON at /api/pinbar
+  GET /pinbar      Golden pin bar short tab (pinbar.py, 4H, top perps by volume plus the 25 backtest coins; env PIN_TOP, PIN_MINVOL), JSON at /api/pinbar
   GET /screener-d  Sweep Reversal Ladder tab (candidate D, candd.py: weekly sweep + CHoCH + 15m FVG ladder, 4H bias + 200 EMA slope), JSON at /api/screener-d
   GET /trades      redirect to the tradebot worker's live monitor page (env TRADEBOT_URL, TRADEBOT_TOKEN); crossboard itself only screens
   GET /healthz     liveness
@@ -151,7 +151,7 @@ def loop():
 app = FastAPI(title="crossboard")
 threading.Thread(target=loop, daemon=True).start()
 daytrade.start(get, tg, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
-pinbar.start(get, tg, REFRESH)
+pinbar.start(get, tg, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
 # candidate D tab: same universe rule as the swing tab (top TOP perps by volume), 15m + 4H candles, refreshed in the background
 SCREEN_D = candd.ScreenerDService(lambda c: candd.fetch_mexc(c, "Min15", 3600), lambda c: candd.fetch_mexc(c, "Hour4", 1500),
                                   functools.partial(candd.fetch_universe, TOP, MINVOL, set() if KEEP_NONCRYPTO else candd.NONCRYPTO), REFRESH)

@@ -35,23 +35,24 @@ a{color:var(--accent)}
 <div class="stats" id="stats"></div>
 <div class="bar" id="tabs"></div>
 <div class="card"><table><thead id="head"></thead><tbody id="body"></tbody></table><div id="empty" class="empty" hidden></div></div>
-<p class="note">4H closed candles on MEXC USDT perpetuals, the 25 coins of the backtest. Rule, <b>short only</b>: down-trend (EMA21 below EMA50, close below EMA50); a bearish pin bar on the closed 4H candle (range at least 0.8 ATR, upper wick at least 60% of the range, lower wick at most 20%, new high vs the previous bar) whose high sits in the 50% to 61.8% retrace zone of the last confirmed down-swing (at least 2 ATR tall). Enter at that candle's close, stop 0.1 ATR above its high, target 3R, close after 7 days, one position per coin. Backtest on 25 tokens, 2020 to Oct 2026, 360 trades with fees: +0.19R per trade (profit factor 1.27), +0.14R with 0.05% slippage per side; positive in 2020-22, 2023-24 and 2025-26. It was chosen from 162 variants and the short side after seeing results, and it loses on the daily chart and is flat on 1H, so this is a paper-trade candidate, not a proven edge. The long side lost in 2025-26 and is not shown. <b>Setups</b> are coins in a down-trend whose price is already in the retrace zone but with no pin bar yet. <b>Recent signals</b> are re-derived from the last 15 days of candles and settled with the backtest rules; they are not a live record. Screening aid only, no orders are placed, not advice.</p>
+<p class="note">4H closed candles on MEXC USDT perpetuals, the top perps by 24h volume plus the 25 coins of the backtest. <b>Only those 25 were backtested</b>; other coins use the same rule with no evidence behind them (shown as Backtested: no, and flagged in the Telegram alert). Rule, <b>short only</b>: down-trend (EMA21 below EMA50, close below EMA50); a bearish pin bar on the closed 4H candle (range at least 0.8 ATR, upper wick at least 60% of the range, lower wick at most 20%, new high vs the previous bar) whose high sits in the 50% to 61.8% retrace zone of the last confirmed down-swing (at least 2 ATR tall). Enter at that candle's close, stop 0.1 ATR above its high, target 3R, close after 7 days, one position per coin. Backtest on 25 tokens, 2020 to Oct 2026, 360 trades with fees: +0.19R per trade (profit factor 1.27), +0.14R with 0.05% slippage per side; positive in 2020-22, 2023-24 and 2025-26. It was chosen from 162 variants and the short side after seeing results, and it loses on the daily chart and is flat on 1H, so this is a paper-trade candidate, not a proven edge. The long side lost in 2025-26 and is not shown. <b>Setups</b> are coins in a down-trend whose price is already in the retrace zone but with no pin bar yet. <b>Recent signals</b> are re-derived from the last 15 days of candles and settled with the backtest rules; they are not a live record. Screening aid only, no orders are placed, not advice.</p>
 </main>
 <script>
 const q=new URLSearchParams(location.search), tok=q.get('token');
 const API='/api/pinbar'+(tok?('?token='+encodeURIComponent(tok)):'');
 if(tok){document.getElementById('goswing').href='/?token='+encodeURIComponent(tok);document.getElementById('goday').href='/daytrade?token='+encodeURIComponent(tok);document.getElementById('gosd').href='/screener-d?token='+encodeURIComponent(tok);document.getElementById('gotr').href='/trades?token='+encodeURIComponent(tok);}
 const TABS=[
- {k:'signal',t:'Signals',src:'rows',f:r=>r.signal,cols:['symbol','signal','price','stop','target','risk_pct','atr_pct'],hint:'No bearish pin bar in the retrace zone on the last closed 4H candle. Enter at that candle\'s close.'},
- {k:'watch',t:'Setups (in zone, no pin bar yet)',src:'rows',f:r=>r.watch,cols:['symbol','watch','price','atr_pct'],hint:'No coin in a down-trend is sitting in the 50-61.8% retrace zone right now.'},
- {k:'recent',t:'Recent signals (15d)',src:'recent',f:r=>true,cols:['symbol','side','when','status','entry','stop','target','r'],hint:'No signals in the last 15 days.'},
- {k:'all',t:'All scanned',src:'rows',f:r=>true,cols:['symbol','price','trend','atr_pct','signal','watch'],hint:''}];
-const LBL={symbol:'Token',signal:'Signal',watch:'Setup',side:'Side',when:'Signal time',status:'Status',entry:'Entry',stop:'Stop',target:'Target (3R)',r:'Result (R)',price:'Price',risk_pct:'Risk %',trend:'4H trend',atr_pct:'ATR %'};
+ {k:'signal',t:'Signals',src:'rows',f:r=>r.signal,cols:['symbol','signal','tested','price','stop','target','risk_pct','atr_pct','vol24_m'],hint:'No bearish pin bar in the retrace zone on the last closed 4H candle. Enter at that candle\'s close.'},
+ {k:'watch',t:'Setups (in zone, no pin bar yet)',src:'rows',f:r=>r.watch,cols:['symbol','watch','tested','price','atr_pct','vol24_m'],hint:'No coin in a down-trend is sitting in the 50-61.8% retrace zone right now.'},
+ {k:'recent',t:'Recent signals (15d)',src:'recent',f:r=>true,cols:['symbol','tested','side','when','status','entry','stop','target','r'],hint:'No signals in the last 15 days.'},
+ {k:'all',t:'All scanned',src:'rows',f:r=>true,cols:['symbol','tested','price','trend','atr_pct','signal','watch','vol24_m'],hint:''}];
+const LBL={symbol:'Token',signal:'Signal',watch:'Setup',side:'Side',when:'Signal time',status:'Status',entry:'Entry',stop:'Stop',target:'Target (3R)',r:'Result (R)',price:'Price',risk_pct:'Risk %',trend:'4H trend',atr_pct:'ATR %',tested:'Backtested',vol24_m:'24h vol ($M)'};
 let data=null,tab='signal',sort={k:null,d:1};
 const px=v=>v==null?'–':v<1?v.toPrecision(4):v.toLocaleString(undefined,{maximumFractionDigits:v<100?4:2});
 function cell(r,c){
  const v=r[c];
  if(c==='symbol')return `<a href="https://www.tradingview.com/chart/?symbol=MEXC:${r.symbol}USDT.P" target="_blank" rel="noopener">${r.symbol}</a>`;
+ if(c==='tested')return v?'yes':'<span class="muted">no</span>';
  if(c==='when')return new Date(r.signal_t*1000).toLocaleString();
  if(['signal','watch','side'].includes(c))return v?`<span class="${v==='long'?'long':'short'}">${v.toUpperCase()}</span>`:'<span class="muted">–</span>';
  if(c==='status')return v==='open'?`open (${r.hours_open}h)`:'closed';

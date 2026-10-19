@@ -1,4 +1,4 @@
-"""Golden pin bar SHORT tab for crossboard: 4H bearish pin bar inside the 50-61.8% retrace zone of a down-trend, traded at the bar close.
+"""Golden pin bar SHORT tab for crossboard (universe: top PIN_TOP perps by volume plus the 25 backtest coins; coins outside the 25 are flagged untested): 4H bearish pin bar inside the 50-61.8% retrace zone of a down-trend, traded at the bar close.
 
 Rule (short only; the long side lost in 2025-26 and is not shown): on a CLOSED 4H candle: EMA21 < EMA50 and close < EMA50; the bar's range is
 >= 0.8 ATR(14), its upper wick >= 60% of the range, lower wick <= 20%, and it makes a new high vs the previous bar (a bearish pin bar); the last
@@ -6,8 +6,8 @@ confirmed down-swing (5-bar pivots, >= 2 ATR tall, no new low since) was retrace
 tolerance). Entry at the pin bar close, stop 0.1 ATR above its high, target 3R, closed after 42 candles (7 days), one position per coin.
 Backtest (25 tokens, 2020 to Oct 2026, 360 trades, 0.06% round-trip fee): +0.19R per trade (profit factor 1.27), +0.14R with 0.05% slippage per side;
 positive in 2020-22, 2023-24 and 2025-26. The strategy was picked from 162 variants and the short side after seeing results, so treat it as a paper-trade
-candidate, not a proven edge. Logic mirrors video-strategy-4-pinbar/bt_pinbar.py (project files). Screening aid only; no orders are placed."""
-import threading, time
+candidate, not a proven edge. Logic mirrors video-strategy-4-pinbar/bt_pinbar.py (project files). Only the 25 coins were backtested; the rest of the universe uses the same rule with no backtest behind it. Screening aid only; no orders are placed."""
+import os, threading, time
 from datetime import datetime, timezone
 import numpy as np, pandas as pd
 
@@ -15,6 +15,7 @@ BASE = "https://contract.mexc.com/api/v1/contract"
 COINS = "ADA APT ARB ATOM AVAX BEAT BNB BTC DOGE DOT ETH GRASS HBAR INJ LINK LTC NEAR OP SEI SOL SUI TIA TRX WLD XRP".split()
 K, TAIL, OPP, MINR, BUF, TOL, RR, CAP, FEE, STEP = 5, 0.60, 0.20, 0.8, 0.10, 0.25, 3, 42, 0.0006, 14400
 BARS = 1500; HIST = 90        # candles of history in which past signals are re-derived and paper-settled (15 days)
+TOP = int(os.getenv("PIN_TOP", "150")); MINVOL = float(os.getenv("PIN_MINVOL", "2000000"))   # universe: top perps by 24h volume (USDT), plus the 25 backtest coins
 STATE = {"rows": [], "recent": [], "updated": None, "scanned": 0, "error": None, "scanning": False}
 SEEN = set(); FIRST = True
 
@@ -60,17 +61,18 @@ def settle(d, i):
         x = float(d["c"][i + CAP]); k = i + CAP
     return dict(status="closed", entry=e, stop=stop, target=tgt, r=round((e - x) / r - FEE * e / r, 2), end=k)
 
-def analyze(sym, raw):
+def analyze(sym, raw, vol=None):
     d = compute(raw); n = len(d["c"]); i = n - 1; px_ = float(d["c"][i]); a = float(d["a"][i]); taken = {}; busy = -1
     for k in range(max(60, n - HIST - CAP), n):     # one position per coin, as in the backtest: skip signals while an earlier paper trade is open
         if d["gold"][k] and k > busy:
             o = settle(d, k)
             if o: taken[k] = o; busy = o["end"]
     sig = i in taken; watch = bool(not sig and d["trend"][i] and d["zone"][i])   # price is in the retrace zone, no pin bar yet
-    row = dict(bar_t=int(d["t"][i]), symbol=sym.replace("_USDT", ""), price=px_, trend="down" if d["trend"][i] else "no", zone=bool(d["zone"][i]),
+    coin = sym.replace("_USDT", "")
+    row = dict(bar_t=int(d["t"][i]), symbol=coin, tested=coin in COINS, vol24_m=None if vol is None else round(vol / 1e6, 1), price=px_, trend="down" if d["trend"][i] else "no", zone=bool(d["zone"][i]),
                signal="short" if sig else None, watch="short" if watch else None, atr_pct=round(a / px_ * 100, 2), stop=None, target=None, risk_pct=None)
     if sig: row.update(stop=taken[i]["stop"], target=taken[i]["target"], risk_pct=round((taken[i]["stop"] - px_) / px_ * 100, 2))
-    recent = [dict(symbol=row["symbol"], side="short", signal_t=int(d["t"][k]) + STEP, **{x: y for x, y in o.items() if x != "end"}) for k, o in taken.items() if k >= n - HIST]
+    recent = [dict(symbol=row["symbol"], tested=row["tested"], side="short", signal_t=int(d["t"][k]) + STEP, **{x: y for x, y in o.items() if x != "end"}) for k, o in taken.items() if k >= n - HIST]
     return row, recent
 
 def klines(get, sym):
@@ -80,6 +82,14 @@ def klines(get, sym):
 
 def px(v): return f"{v:.4g}" if v < 1 else f"{v:,.2f}" if v >= 100 else f"{v:.4f}"
 
+def universe(get, exclude=()):
+    """[(symbol, 24h volume)]: the 25 backtest coins plus the top TOP USDT perps by volume (stock/commodity perps excluded)."""
+    tk = [x for x in get(f"{BASE}/ticker") if x["symbol"].endswith("_USDT")]
+    vol = {x["symbol"]: x.get("amount24", 0) for x in tk}
+    top = [x for x in tk if x.get("amount24", 0) >= MINVOL and not x["symbol"][:-5].endswith("STOCK") and x["symbol"][:-5] not in exclude]
+    top = [x["symbol"] for x in sorted(top, key=lambda x: -x["amount24"])[:TOP]]
+    return [(s, vol.get(s, 0)) for s in dict.fromkeys([f"{c}_USDT" for c in COINS if f"{c}_USDT" in vol] + top)]
+
 def alerts(rows, tg):
     global FIRST
     new = [r for r in rows if r["signal"] and ("pin", r["symbol"], r["bar_t"]) not in SEEN]
@@ -87,29 +97,30 @@ def alerts(rows, tg):
         if r["signal"]: SEEN.add(("pin", r["symbol"], r["bar_t"]))
     if FIRST: FIRST = False; return
     for r in new:
-        tg(f"GOLDEN PIN BAR SHORT {r['symbol']} (4H close)\nBearish pin bar in the 50-61.8% retrace zone of a down-trend\nEntry at the close {px(r['price'])}\n"
+        tg(f"GOLDEN PIN BAR SHORT {r['symbol']} (4H close){'' if r['tested'] else ' - NOT in the backtest'}\nBearish pin bar in the 50-61.8% retrace zone of a down-trend\nEntry at the close {px(r['price'])}\n"
            f"Stop {px(r['stop'])} ({r['risk_pct']}% away)\nTarget 3R {px(r['target'])}. Close after 7 days.\nPaper-trade candidate only. Check the chart first.\n"
            f"https://www.tradingview.com/chart/?symbol=MEXC:{r['symbol']}USDT.P")
         time.sleep(0.4)
 
-def scan(get, tg):
+def scan(get, tg, exclude=()):
     STATE["scanning"] = True
     try:
         rows, recent = [], []
-        for c in COINS:
-            try: raw = klines(get, f"{c}_USDT")
+        uni = universe(get, exclude)
+        for sym, vol in uni:
+            try: raw = klines(get, sym)
             except Exception: continue
             time.sleep(0.12)
-            if len(raw) >= 300: r, rc = analyze(f"{c}_USDT", raw); rows.append(r); recent += rc
+            if len(raw) >= 300: r, rc = analyze(sym, raw, vol); rows.append(r); recent += rc
         recent.sort(key=lambda r: -r["signal_t"]); alerts(rows, tg)
-        STATE.update(rows=rows, recent=recent, scanned=len(COINS), updated=datetime.now(timezone.utc).isoformat(timespec="seconds"), error=None)
+        STATE.update(rows=rows, recent=recent, scanned=len(uni), updated=datetime.now(timezone.utc).isoformat(timespec="seconds"), error=None)
     except Exception as e:
         STATE["error"] = str(e)
     finally:
         STATE["scanning"] = False
 
-def start(get, tg, every_s):
+def start(get, tg, every_s, exclude=()):
     def loop():
         while True:
-            scan(get, tg); time.sleep(every_s)
+            scan(get, tg, exclude); time.sleep(every_s)
     threading.Thread(target=loop, daemon=True).start()
