@@ -46,7 +46,7 @@ const TABS=[
  {k:'waiting',t:'Waiting for the break',src:'rows',f:r=>r.state==='WAITING',cols:['symbol','side','tested','price','break_level','limit','stop','target','rr','vol24_m'],hint:'No zone is waiting for the structure break.'},
  {k:'all',t:'All zones',src:'rows',f:r=>true,cols:['symbol','side','state','tested','price','limit','stop','target','rr','bars_left','vol24_m'],hint:''}];
 const LBL={symbol:'Token',side:'Side',state:'State',tested:'Backtested',price:'Price',limit:'Buy limit',dist_to_limit_pct:'To limit %',stop:'Stop',target:'Target',rr:'R:R',risk_pct:'Risk %',bars_left:'4H bars left',size:'Size',funding:'Funding',break_level:'Break level',vol24_m:'24h vol ($M)'};
-let data=null,tab='signal',sort={k:null,d:1};
+let data=null,tab='order',sort={k:null,d:1};
 const px=v=>v==null?'–':v<1?v.toPrecision(4):v.toLocaleString(undefined,{maximumFractionDigits:v<100?4:2});
 function cell(r,c){
  const v=r[c];
