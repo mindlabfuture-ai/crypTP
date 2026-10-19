@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crossboard · Golden pin bar</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#14171c;--muted:#5f6b7a;--line:#e3e7ec;--long:#0f8a4b;--short:#c23a3a;--accent:#2457d6;--chip:#eef1f5}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1317;--card:#171c22;--text:#e8ecf1;--muted:#97a3b2;--line:#27303a;--long:#3ecf86;--short:#ff6b6b;--accent:#7aa2ff;--chip:#202833}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:20px;margin:0 0 2px}.sub{color:var(--muted);font-size:13px}.nav{margin:4px 0 6px;font-size:13px;color:var(--muted)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.tab{border:1px solid var(--line);background:var(--card);color:var(--text);padding:7px 12px;border-radius:999px;cursor:pointer;font:inherit}
+.tab[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.tab b{opacity:.8;margin-left:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:auto}
+.stats{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-width:130px}
+.stat b{display:block;font-size:18px}.stat span{color:var(--muted);font-size:12px}
+table{width:100%;border-collapse:collapse;min-width:640px}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em;cursor:pointer;user-select:none}
+tr:last-child td{border-bottom:0}
+.long{color:var(--long);font-weight:600}.short{color:var(--short);font-weight:600}.muted{color:var(--muted)}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+.note{color:var(--muted);font-size:12px;margin-top:14px}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>Crossboard · Golden pin bar</h1>
+<nav class="nav"><a id="goswing" href="/">Trend Pullback Swing</a> · <a id="goday" href="/daytrade">1H day trade</a> · <b>Golden pin bar</b> · <a id="gosd" href="/screener-d">Sweep Reversal Ladder</a> · <a id="gotr" href="/trades">Trading monitor ↗</a></nav>
+<div class="sub" id="meta">loading…</div>
+<div class="stats" id="stats"></div>
+<div class="bar" id="tabs"></div>
+<div class="card"><table><thead id="head"></thead><tbody id="body"></tbody></table><div id="empty" class="empty" hidden></div></div>
+<p class="note">4H closed candles on MEXC USDT perpetuals, the 25 coins of the backtest. Rule, <b>short only</b>: down-trend (EMA21 below EMA50, close below EMA50); a bearish pin bar on the closed 4H candle (range at least 0.8 ATR, upper wick at least 60% of the range, lower wick at most 20%, new high vs the previous bar) whose high sits in the 50% to 61.8% retrace zone of the last confirmed down-swing (at least 2 ATR tall). Enter at that candle's close, stop 0.1 ATR above its high, target 3R, close after 7 days, one position per coin. Backtest on 25 tokens, 2020 to Oct 2026, 360 trades with fees: +0.19R per trade (profit factor 1.27), +0.14R with 0.05% slippage per side; positive in 2020-22, 2023-24 and 2025-26. It was chosen from 162 variants and the short side after seeing results, and it loses on the daily chart and is flat on 1H, so this is a paper-trade candidate, not a proven edge. The long side lost in 2025-26 and is not shown. <b>Setups</b> are coins in a down-trend whose price is already in the retrace zone but with no pin bar yet. <b>Recent signals</b> are re-derived from the last 15 days of candles and settled with the backtest rules; they are not a live record. Screening aid only, no orders are placed, not advice.</p>
+</main>
+<script>
+const q=new URLSearchParams(location.search), tok=q.get('token');
+const API='/api/pinbar'+(tok?('?token='+encodeURIComponent(tok)):'');
+if(tok){document.getElementById('goswing').href='/?token='+encodeURIComponent(tok);document.getElementById('goday').href='/daytrade?token='+encodeURIComponent(tok);document.getElementById('gosd').href='/screener-d?token='+encodeURIComponent(tok);document.getElementById('gotr').href='/trades?token='+encodeURIComponent(tok);}
+const TABS=[
+ {k:'signal',t:'Signals',src:'rows',f:r=>r.signal,cols:['symbol','signal','price','stop','target','risk_pct','atr_pct'],hint:'No bearish pin bar in the retrace zone on the last closed 4H candle. Enter at that candle\'s close.'},
+ {k:'watch',t:'Setups (in zone, no pin bar yet)',src:'rows',f:r=>r.watch,cols:['symbol','watch','price','atr_pct'],hint:'No coin in a down-trend is sitting in the 50-61.8% retrace zone right now.'},
+ {k:'recent',t:'Recent signals (15d)',src:'recent',f:r=>true,cols:['symbol','side','when','status','entry','stop','target','r'],hint:'No signals in the last 15 days.'},
+ {k:'all',t:'All scanned',src:'rows',f:r=>true,cols:['symbol','price','trend','atr_pct','signal','watch'],hint:''}];
+const LBL={symbol:'Token',signal:'Signal',watch:'Setup',side:'Side',when:'Signal time',status:'Status',entry:'Entry',stop:'Stop',target:'Target (3R)',r:'Result (R)',price:'Price',risk_pct:'Risk %',trend:'4H trend',atr_pct:'ATR %'};
+let data=null,tab='signal',sort={k:null,d:1};
+const px=v=>v==null?'–':v<1?v.toPrecision(4):v.toLocaleString(undefined,{maximumFractionDigits:v<100?4:2});
+function cell(r,c){
+ const v=r[c];
+ if(c==='symbol')return `<a href="https://www.tradingview.com/chart/?symbol=MEXC:${r.symbol}USDT.P" target="_blank" rel="noopener">${r.symbol}</a>`;
+ if(c==='when')return new Date(r.signal_t*1000).toLocaleString();
+ if(['signal','watch','side'].includes(c))return v?`<span class="${v==='long'?'long':'short'}">${v.toUpperCase()}</span>`:'<span class="muted">–</span>';
+ if(c==='status')return v==='open'?`open (${r.hours_open}h)`:'closed';
+ if(c==='r')return v==null?'<span class="muted">–</span>':`<span class="${v>0?'long':'short'}">${v>0?'+':''}${v}</span>`;
+ if(['price','stop','target','entry'].includes(c))return px(v);
+ return v==null||v===''?'<span class="muted">–</span>':v}
+function render(){
+ const T=TABS.find(x=>x.k===tab);let rows=data[T.src].filter(T.f);
+ if(sort.k){const sk=sort.k==='when'?'signal_t':sort.k;rows=[...rows].sort((a,b)=>((a[sk]??-1e18)>(b[sk]??-1e18)?1:-1)*sort.d)}
+ document.getElementById('tabs').innerHTML=TABS.map(x=>`<button class="tab" aria-pressed="${x.k===tab}" data-k="${x.k}">${x.t}<b>${data[x.src].filter(x.f).length}</b></button>`).join('');
+ document.getElementById('head').innerHTML='<tr>'+T.cols.map(c=>`<th data-c="${c}">${LBL[c]}</th>`).join('')+'</tr>';
+ document.getElementById('body').innerHTML=rows.map(r=>'<tr>'+T.cols.map(c=>`<td>${cell(r,c)}</td>`).join('')+'</tr>').join('');
+ const e=document.getElementById('empty');e.hidden=rows.length>0;e.textContent=rows.length?'':'Nothing here right now. '+T.hint;
+ const cl=data.recent.filter(r=>r.status==='closed'),sum=cl.reduce((s,r)=>s+r.r,0);
+ document.getElementById('stats').innerHTML=`<div class="stat"><b>${data.rows.filter(r=>r.signal).length}</b><span>signals now</span></div><div class="stat"><b>${data.rows.filter(r=>r.watch).length}</b><span>setups building</span></div><div class="stat"><b>${data.recent.length}</b><span>signals in 15d</span></div><div class="stat"><b>${cl.length?(sum/cl.length>0?'+':'')+(sum/cl.length).toFixed(2)+'R':'–'}</b><span>avg of ${cl.length} closed (15d)</span></div>`;
+ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{tab=b.dataset.k;sort={k:null,d:1};render()});
+ document.querySelectorAll('th').forEach(h=>h.onclick=()=>{sort={k:h.dataset.c,d:sort.k===h.dataset.c?-sort.d:-1};render()});
+}
+async function load(){
+ try{const r=await fetch(API);if(!r.ok)throw new Error(r.status===401?'token required (add ?token=…)':'HTTP '+r.status);data=await r.json();
+  const m=document.getElementById('meta');
+  m.textContent=data.updated?`Updated ${new Date(data.updated).toLocaleString()} · ${data.scanned} coins scanned${data.scanning?' · refreshing…':''}${data.error?' · last error: '+data.error:''}`:(data.error?'Error: '+data.error:'First scan running, this takes about a minute…');
+  if(data.rows.length||data.updated)render();
+ }catch(e){document.getElementById('meta').textContent=String(e.message||e)}
+}
+load();setInterval(load,60000);
+</script>
+</body>
+</html>
