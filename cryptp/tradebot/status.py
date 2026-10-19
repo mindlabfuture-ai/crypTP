@@ -40,7 +40,7 @@ def build_status(st: State, marks: dict[str, float], mode: str, symbols: list[st
         rs[name] = dict(trades=len(r), win_pct=round(100 * sum(v > 0 for v in r) / len(r), 1) if r else None,
                         avg_r=round(sum(r) / len(r), 3) if r else None, total_r=round(sum(r), 2))
     return dict(updated=datetime.now(timezone.utc).isoformat(timespec="seconds"), mode=mode, symbols=len(symbols), equity=round(st.equity, 2),
-                start_equity=round(st.start_equity, 2), day_pnl=round(st.day_pnl, 2), cum_r=round(st.cum_r, 2), peak_r=round(st.peak_r, 2),
+                start_equity=round(st.start_equity, 2), day_pnl=round(st.day_pnl, 2), day_entries=st.day_entries, cum_r=round(st.cum_r, 2), peak_r=round(st.peak_r, 2),
                 halt=st.halt or None, watchlist=list(symbols), open=opened, stats=rs, recent=closed[-30:][::-1])
 
 
@@ -50,7 +50,7 @@ def write_status(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def make_handler(status_file: Path, token: str, dash=None):
+def make_handler(status_file: Path, token: str, dash=None, extras: dict | None = None):
     """`dash`, if given, is a callable returning (html, json_dict) for the live dashboard served at / and /api/dashboard."""
     class H(BaseHTTPRequestHandler):
         def _send(self, code: int, body: dict) -> None:
@@ -71,22 +71,28 @@ def make_handler(status_file: Path, token: str, dash=None):
 
         def do_GET(self):
             u = urlparse(self.path)
+            sf, dh = status_file, dash
+            for name, (xs, xd) in (extras or {}).items():           # a companion instance is served under /<name>/
+                if u.path == f"/{name}" or u.path.startswith(f"/{name}/"):
+                    sf, dh = xs, xd
+                    u = u._replace(path=u.path[len(name) + 1:] or "/")
+                    break
             if u.path == "/healthz":
                 return self._send(200, {"ok": True})
-            if dash and u.path in ("/", "/api/dashboard"):
+            if dh and u.path in ("/", "/api/dashboard"):
                 if token and parse_qs(u.query).get("token", [""])[0] != token:
                     return self._html(401, "token required: open /?token=...") if u.path == "/" else self._send(401, {"error": "token required"})
                 try:
-                    page, data = dash()
+                    page, data = dh()
                 except Exception as e:
                     return self._send(500, {"error": f"{type(e).__name__}: {str(e)[:120]}"})
                 return self._html(200, page) if u.path == "/" else self._send(200, data)
             if u.path == "/api/trades":
                 if token and parse_qs(u.query).get("token", [""])[0] != token:
                     return self._send(401, {"error": "token required"})
-                if not status_file.exists():
+                if not sf.exists():
                     return self._send(503, {"error": "no cycle has finished yet"})
-                return self._send(200, json.loads(status_file.read_text()))
+                return self._send(200, json.loads(sf.read_text()))
             self._send(404, {"error": "not found"})
 
         def log_message(self, *a):
@@ -94,8 +100,8 @@ def make_handler(status_file: Path, token: str, dash=None):
     return H
 
 
-def serve(status_file: Path, port: int, token: str = "", dash=None) -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(status_file, token, dash))
+def serve(status_file: Path, port: int, token: str = "", dash=None, extras: dict | None = None) -> ThreadingHTTPServer:
+    srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(status_file, token, dash, extras))
     import threading
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv

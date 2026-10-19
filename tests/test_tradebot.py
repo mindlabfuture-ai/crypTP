@@ -524,3 +524,85 @@ def test_dashboard_without_data(tmp_path):
     s = Settings(state_dir=str(tmp_path), kill_file=str(tmp_path / "KILL"), ledger_path=str(tmp_path / "none.jsonl"))
     page = render(build_dashboard(s, NewsCache(Boom())))
     assert "No cycle has finished" in page and "UNKNOWN" in page
+
+
+# ---- Strategy A instance: fixed notional and daily trade cap ----
+def test_fixed_notional_sizing_ignores_risk_pct(tmp_path):
+    s = Settings(state_dir=str(tmp_path), kill_file=str(tmp_path / "KILL"))
+    s.risk.fixed_notional_usd, s.risk.max_open_risk_pct = 2.0, 100.0
+    qty, why = RiskManager(s).approve(State.load(s.state_dir, 100.0), "X", 0.2, 50.0, 49.0)
+    assert why == "ok" and qty == pytest.approx(2.0 / 50.0)
+
+
+def test_daily_trade_cap_blocks_extra_entries_and_resets_next_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(eng_mod, "swing_signal", lambda h4, coin, p: sig())
+    feed = Feed(candles([(100, 100.5, 99.5, 100)], start=T0 - BAR))
+    e, s = make_engine(tmp_path, feed)
+    s.risk.max_trades_per_day = 1
+    s.risk.fixed_notional_usd = 2.0
+    now = (T0 + pd.Timedelta(minutes=1)).to_pydatetime()
+    e.st.roll_day(now)
+    e.st.day_entries = 1                                     # already at the cap today
+    e.cycle(now)
+    assert e.st.positions == [] and e.st.day_entries == 1
+    e.st.day_entries = 0
+    e.st.seen.clear()
+    e.cycle(now)
+    assert len(e.st.positions) == 1 and e.st.day_entries == 1
+    p = e.st.positions[0]
+    assert p.qty == pytest.approx(2.0 / 100.0) and p.risk_pct == pytest.approx(0.02 * 2.0 / e.st.equity * 100)
+    e.st.roll_day(now + pd.Timedelta(days=1))
+    assert e.st.day_entries == 0
+
+
+def test_strategy_a_profile_loads():
+    s = load_settings("strategy-a.yaml")
+    assert s.risk.max_trades_per_day == 25 and s.risk.fixed_notional_usd == 5.0 and s.equity == 100
+    assert not s.ladder.enabled and s.swing.enabled and not s.orchestrator_allowed and s.ledger_in_state
+
+
+def test_scorecard_stats_and_dashboard_section(tmp_path):
+    from cryptp.tradebot.dashboard import NewsCache, build_dashboard, render
+    from cryptp.tradebot.scorecard import compute
+    s = Settings(state_dir=str(tmp_path), kill_file=str(tmp_path / "KILL"), ledger_path=str(tmp_path / "l.jsonl"))
+    s.scorecard = True
+    s.swing.rr = 3.0
+    assert compute(s, tmp_path, None)["trades"] == 0
+    (tmp_path / "trades.csv").write_text("id,strategy,coin,side,opened_at,closed_at,entry,exit_price,exit_reason,qty,pnl_usd,fees_usd,r\n" +
+                                         "".join(f"{i},swing,X,long,,,1,1,stop,1,0,0,{r}\n" for i, r in enumerate([3.0, -1.0, -1.0, -1.0, 3.0])))
+    c = compute(s, tmp_path, None)
+    assert c["trades"] == 5 and c["avg_r"] == pytest.approx(0.6) and c["win_pct"] == 40.0 and c["profit_factor"] == pytest.approx(2.0)
+    assert c["max_dd_r"] == pytest.approx(3.0) and c["breakeven_win_pct"] == 25.0
+    html = render(build_dashboard(s, type("N", (), {"get": lambda self: dict(status="CLEAR", reason="", headlines=[])})()))
+    assert "Scorecard" in html
+    s.scorecard = False
+    assert build_dashboard(s, type("N", (), {"get": lambda self: dict(status="CLEAR", reason="", headlines=[])})())["scorecard"] is None
+
+
+def test_companion_instance_has_separate_state_and_is_served_under_its_name(tmp_path, monkeypatch):
+    import json as _json
+    import urllib.request
+    from cryptp.tradebot import cli
+    from cryptp.tradebot.status import serve
+    main = tmp_path / "main.yaml"
+    main.write_text(f"symbols: [X]\nstate_dir: {tmp_path}/data/tradebot\nledger_path: {tmp_path}/m.jsonl\nkill_file: {tmp_path}/KILL\n")
+    comp = tmp_path / "strategy-b.yaml"
+    comp.write_text("symbols: [X]\nequity: 100\nledger_in_state: true\nrisk: {fixed_notional_usd: 5.0, max_trades_per_day: 25}\n")
+    monkeypatch.setenv("TRADEBOT_STATE_DIR", str(tmp_path / "data" / "tradebot"))
+    s = load_settings(str(main))
+    a = type("A", (), {"also": [str(comp)], "venue": "paper", "orchestrator": False})()
+    extra = cli.companions(a, s, cli.MarketData(fetch=lambda coin, iv, n: candles([(1, 1, 1, 1)])))
+    assert [n for n, _ in extra] == ["strategy-b"]
+    e = extra[0][1]
+    assert e.s.state_dir == str(tmp_path / "data" / "strategy-b") and e.st.equity == 100 and e.broker.live is False
+    assert e.st.dir != State.load(s.state_dir, 1000.0).dir
+    (e.st.dir / "status.json").write_text(_json.dumps({"companion": True}))
+    (tmp_path / "data" / "tradebot").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "data" / "tradebot" / "status.json").write_text(_json.dumps({"companion": False}))
+    srv = serve(tmp_path / "data" / "tradebot" / "status.json", 0, "", None, {"strategy-b": (e.st.dir / "status.json", None)})
+    try:
+        port = srv.server_address[1]
+        get = lambda p: _json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}{p}"))
+        assert get("/api/trades") == {"companion": False} and get("/strategy-b/api/trades") == {"companion": True}
+    finally:
+        srv.shutdown()

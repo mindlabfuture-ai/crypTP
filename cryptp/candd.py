@@ -262,16 +262,21 @@ def _throttle() -> None:
         time.sleep(wait)
 
 
+_HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept": "application/json"}
+
+
 def _get_json(url: str, tries: int = 4):
     """Paced GET + parse. Retries dropped connections and MEXC's 'too frequent' replies (a JSON body without `data`), then raises with MEXC's own message."""
     last = None
     for attempt in range(tries):
         _throttle()
         try:
-            j = json.load(urllib.request.urlopen(url, timeout=30))
+            j = json.load(urllib.request.urlopen(urllib.request.Request(url, headers=_HEADERS), timeout=30))
             if isinstance(j, dict) and j.get("data") is not None:
                 return j
             last = RuntimeError(f"MEXC replied without data: code {j.get('code')}, {str(j.get('message', ''))[:80]}" if isinstance(j, dict) else "MEXC reply was not an object")
+        except urllib.error.HTTPError as e:
+            last = RuntimeError(f"HTTP {e.code} from {e.headers.get('Server', '?')}: {e.read(160).decode('utf8', 'replace')!r}")
         except Exception as e:
             last = e
         if attempt < tries - 1:

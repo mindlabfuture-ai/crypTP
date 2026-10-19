@@ -13,7 +13,7 @@ from collections import deque
 from dataclasses import asdict
 from pathlib import Path
 
-from .config import Settings
+from .config import Settings, ledger_file
 
 ORCH_TAIL = 300
 CROSSBOARD_URL = os.getenv("CROSSBOARD_URL", "")             # optional link back to the screeners site
@@ -26,9 +26,9 @@ def _read_json(p: Path):
         return None
 
 
-def orchestrator_section(state_dir: Path) -> dict:
+def orchestrator_section(state_dir: Path, allowed: bool = True) -> dict:
     p = state_dir / "orchestrator.jsonl"
-    enabled = os.getenv("ORCHESTRATOR_ENABLED", "").lower() == "yes"
+    enabled = allowed and os.getenv("ORCHESTRATOR_ENABLED", "").lower() == "yes"
     out = dict(enabled=enabled, counts={}, recent=[], total=0, error=None)
     if not p.exists():
         return out
@@ -80,7 +80,7 @@ class NewsCache:
 
 
 def analyst_section(s: Settings) -> dict | None:
-    path = s.ledger_path or os.getenv("CRYPTP_LEDGER", "paper_ledger.jsonl")
+    path = ledger_file(s)
     if not Path(path).exists():
         return None
     try:
@@ -91,17 +91,33 @@ def analyst_section(s: Settings) -> dict | None:
         return dict(error=f"{type(e).__name__}: {str(e)[:120]}")
 
 
+_COMPARE = None
+
+
+def scorecard_section(s: Settings, sd: Path, status) -> dict | None:
+    global _COMPARE
+    if not s.scorecard:
+        return None
+    from .scorecard import Compare, compute
+    _COMPARE = _COMPARE or Compare()
+    try:
+        raw = _read_json(sd / "state.json") or {}
+        return dict(compute(s, sd, raw.get("created")), compare=_COMPARE.get())
+    except Exception as e:
+        return dict(error=f"{type(e).__name__}: {str(e)[:120]}")
+
+
 def build_dashboard(s: Settings, news: NewsCache) -> dict:
     sd = Path(s.state_dir)
     status = _read_json(sd / "status.json")
     open_risk = sum(p["risk_pct"] for p in (status or {}).get("open", []))
-    limits = asdict(s.risk) | dict(swing_rr=s.swing.rr, swing_enabled=s.swing.enabled, ladder_enabled=s.ladder.enabled)
+    limits = asdict(s.risk) | dict(max_trades_per_day=s.risk.max_trades_per_day, swing_rr=s.swing.rr, swing_enabled=s.swing.enabled, ladder_enabled=s.ladder.enabled)
     usage = None
     if status:
         usage = dict(open_positions=len(status["open"]), open_risk_pct=round(open_risk, 3),
                      day_loss_pct=round(max(0.0, -100 * status["day_pnl"] / (status["equity"] - status["day_pnl"])), 3) if status["equity"] - status["day_pnl"] else 0.0,
-                     drawdown_r=round(status["peak_r"] - status["cum_r"], 2))
-    return dict(status=status, limits=limits, usage=usage, orchestrator=orchestrator_section(sd), news=news.get(), analyst=analyst_section(s),
+                     drawdown_r=round(status["peak_r"] - status["cum_r"], 2), trades_today=status.get("day_entries", 0))
+    return dict(status=status, limits=limits, usage=usage, orchestrator=orchestrator_section(sd, s.orchestrator_allowed), title=s.title, scorecard=scorecard_section(s, sd, status), news=news.get(), analyst=analyst_section(s),
                 kill_switch=Path(s.kill_file).exists(), watchlist_mode="auto" if s.symbols == "auto" else "fixed")
 
 
@@ -143,7 +159,7 @@ def _cls(v):
 def render(d: dict, now: str = "") -> str:
     e = html.escape
     b = [f"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta http-equiv=refresh content=30>"
-         f"<title>Paper trading monitor</title><style>{CSS}</style></head><body><main><h1>Paper trading monitor</h1>" + (f"<div class=sub><a href='{e(CROSSBOARD_URL)}'>Screeners (crossboard) ↗</a></div>" if CROSSBOARD_URL else "")]
+         f"<title>{html.escape(d.get('title') or 'Paper trading monitor')}</title><style>{CSS}</style></head><body><main><h1>{html.escape(d.get('title') or 'Paper trading monitor')}</h1>" + (f"<div class=sub><a href='{e(CROSSBOARD_URL)}'>Screeners (crossboard) ↗</a></div>" if CROSSBOARD_URL else "")]
     st = d["status"]
     if not st:
         b.append("<p class=sub>No cycle has finished yet. The first one appears here within a few minutes of the worker starting.</p>")
@@ -161,6 +177,26 @@ def render(d: dict, now: str = "") -> str:
                  card("Today", _n(st["day_pnl"], "{:+,.2f}"), _cls(st["day_pnl"])) + card("Total R", _n(st["cum_r"], "{:+.2f}"), _cls(st["cum_r"])) +
                  card("Closed trades", str(a["trades"])) + card("Win rate", _n(a["win_pct"], "{:.0f}%")) + card("Avg R", _n(a["avg_r"], "{:+.2f}"), _cls(a["avg_r"])) +
                  card("Open / pending", str(len(st["open"]))) + "</div>")
+    sc = d.get("scorecard")
+    if sc and "error" not in sc:
+        bl, n = sc["baseline"], sc["trades"]
+        ci = f" ± {sc['ci95']:.2f}" if sc.get("ci95") is not None else ""
+        b.append("<h2>Scorecard <span class=mute>(in R, net of fees and slippage)</span></h2><div class=cards>" +
+                 card("Trades", str(n), "") + card("Avg R (95% range)", (_n(sc.get("avg_r"), "{:+.2f}") + ci) if n else "-", _cls(sc.get("avg_r"))) +
+                 card("Win rate", _n(sc.get("win_pct"), "{:.1f}%") + f" <span class=mute>(breakeven {sc['breakeven_win_pct']}%)</span>") +
+                 card("Profit factor", _n(sc.get("profit_factor"), "{:.2f}")) + card("Max drawdown", _n(sc.get("max_dd_r"), "{:.1f}R")) +
+                 card("Total R", _n(sc.get("total_r"), "{:+.1f}"), _cls(sc.get("total_r"))) +
+                 card("Entries / day", f"{_n(sc.get('trades_per_day'), '{:.1f}')} <span class=mute>(cap {sc['max_trades_per_day']})</span>") + "</div>")
+        if sc.get("verdict"):
+            b.append(f"<div class=sub>Reading: {e(sc['verdict'])}. Under about 100 trades the range is as wide as the edge; 300 or more gives a usable read.</div>")
+        b.append(f"<div class=sub>Original rule (backtest, {bl['trades']} trades): avg {bl['avg_r']:+.2f}R, win {bl['win_pct']}%, profit factor {bl['profit_factor']}, "
+                 f"max drawdown {bl['max_dd_r']}R. This instance uses looser, untested filters, so a gap from these numbers is expected.</div>")
+        cp = sc.get("compare")
+        if cp and cp.get("error"):
+            b.append(f"<div class=sub>{e(cp['name'])} comparison unavailable: {e(cp['error'])}</div>")
+        elif cp:
+            b.append(f"<div class=sub>{e(cp['name'])} swing trades, same rule at default filters, since it started (not date-matched): {cp['trades']} trades, "
+                     f"avg {_n(cp.get('avg_r'), '{:+.2f}')}R, win {_n(cp.get('win_pct'), '{:.0f}%')}, total {_n(cp.get('total_r'), '{:+.1f}')}R.</div>")
     an = d["analyst"]
     if an and "error" not in an:
         c, p, x = an["costs"], an["pnl"], an["exposure"]
@@ -194,9 +230,10 @@ def render(d: dict, now: str = "") -> str:
     b.append("<h2>Risk limits</h2><div class=wrap><table><tr><th>Limit</th><th>Now</th><th>Cap</th><th></th></tr>" +
              row("Open + pending positions", u.get("open_positions"), lim["max_open_positions"], "{:.0f}") +
              row("Open risk, % of equity", u.get("open_risk_pct"), lim["max_open_risk_pct"]) +
+             (row("New entries today (UTC)", u.get("trades_today"), lim["max_trades_per_day"], "{:.0f}") if lim.get("max_trades_per_day") else "") +
              row("Daily realized loss, %", u.get("day_loss_pct"), lim["max_daily_loss_pct"]) +
              row("Drawdown from peak, R", u.get("drawdown_r"), lim["max_drawdown_r"], "{:.1f}") +
-             f"</table></div><div class=sub>Per trade: swing {lim['swing_risk_pct']}%, ladder {lim['ladder_risk_pct']}% of equity. Max leverage {lim['max_leverage']}x per position, "
+             f"</table></div><div class=sub>Per trade: " + (f"fixed {lim['fixed_notional_usd']:g} USDT notional" if lim.get("fixed_notional_usd") else f"swing {lim['swing_risk_pct']}%, ladder {lim['ladder_risk_pct']}% of equity") + f". Max leverage {lim['max_leverage']}x per position, "
              f"{lim['max_gross_leverage']}x gross. Swing {'on' if lim['swing_enabled'] else 'off'}, ladder {'on' if lim['ladder_enabled'] else 'off'}.</div>")
 
     o = d["orchestrator"]

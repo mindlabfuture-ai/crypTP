@@ -14,24 +14,38 @@ from .engine import Engine
 from .state import State
 
 
-def build_engine(a, s) -> Engine:
+def build_engine(a, s, md: MarketData | None = None, venue: str | None = None) -> Engine:
     st = State.load(s.state_dir, s.equity)
-    md = MarketData()
+    md = md or MarketData()
+    venue = venue or a.venue
     broker = None
-    if a.venue == "mexc":
+    if venue == "mexc":
         from .live import LiveBroker
         broker = LiveBroker(s, armed=True)
-    elif a.venue == "bybit-demo":
+    elif venue == "bybit-demo":
         from .live import BybitDemoBroker
         broker = BybitDemoBroker(s, armed=True)
     eng = Engine(s, st, md.m15, md.h4, broker=broker)
-    if getattr(a, "orchestrator", False) or os.getenv("ORCHESTRATOR_ENABLED", "").lower() == "yes":
+    if s.orchestrator_allowed and (getattr(a, "orchestrator", False) or os.getenv("ORCHESTRATOR_ENABLED", "").lower() == "yes"):
         from ..fundamentals import FundamentalsService
         from ..orchestrator import Orchestrator, make_reviewer, portfolio_state
         fund = FundamentalsService()
         orch = Orchestrator(log_path=Path(s.state_dir) / "orchestrator.jsonl", kill_file=s.kill_file)    # allow_live stays False: live setups are skipped
         eng.reviewer = make_reviewer(orch, lambda setup: fund.get_context(setup["symbol"]), lambda: portfolio_state(eng.st))
     return eng
+
+
+def companions(a, s, md: MarketData) -> list[tuple[str, Engine]]:
+    """Extra paper-only instances run in this process (--also FILE, repeatable, or env TRADEBOT_ALSO=a.yaml,b.yaml). Each has its own settings, state directory
+    (a sibling of the main one, named after the file), equity, ledger and dashboard, and shares only this process's market data. Never live, never a broker."""
+    paths = list(getattr(a, "also", None) or []) + [x.strip() for x in os.getenv("TRADEBOT_ALSO", "").split(",") if x.strip()]
+    out = []
+    for p in paths:
+        s2 = load_settings(p, env_state_dir=False)
+        s2.state_dir = str(Path(s.state_dir).parent / Path(p).stem)
+        s2.live.enabled = False
+        out.append((Path(p).stem, build_engine(a, s2, md=md, venue="paper")))
+    return out
 
 
 def seconds_to_next_bar(now: float | None = None, offset: int = 20) -> float:
@@ -67,6 +81,8 @@ def main(argv=None) -> None:
     ap.add_argument("--live", action="store_true", help="alias for --venue mexc")
     ap.add_argument("--orchestrator", action="store_true",
                     help="have Claude Opus review every setup against the news/calendar before entry (needs ANTHROPIC_API_KEY; or env ORCHESTRATOR_ENABLED=yes)")
+    ap.add_argument("--also", action="append", default=[], metavar="FILE",
+                    help="also run this settings file as a separate paper-only instance in this process (own state, equity and dashboard under /<file name>/)")
     ap.add_argument("--serve", action="store_true", help="also serve /api/trades and /healthz on $PORT (Railway worker); TRADEBOT_TOKEN requires ?token=")
     a = ap.parse_args(argv)
     if a.live:
@@ -81,7 +97,9 @@ def main(argv=None) -> None:
         st.save()
         print("halt cleared; drawdown peak reset to the current cumulative R")
         return
-    eng = build_engine(a, s)
+    md = MarketData()
+    eng = build_engine(a, s, md=md)
+    extra = companions(a, s, md) if a.cmd != "status" else []
     mode = {"paper": "paper", "bybit-demo": "BYBIT DEMO", "mexc": "LIVE MEXC"}[a.venue]
     eng.mode = mode.lower()
     if eng.reviewer:
@@ -95,12 +113,26 @@ def main(argv=None) -> None:
         def dash():
             d = build_dashboard(s, news)
             return render(d), d
-        serve(Path(s.state_dir) / "status.json", port, os.getenv("TRADEBOT_TOKEN", ""), dash)
+        def companion_dash(s2):
+            def f():
+                d = build_dashboard(s2, news)
+                return render(d), d
+            return f
+        extras = {name: (Path(e.s.state_dir) / "status.json", companion_dash(e.s)) for name, e in extra}
+        serve(Path(s.state_dir) / "status.json", port, os.getenv("TRADEBOT_TOKEN", ""), dash, extras)
         eng.st.log(f"serving the dashboard (/) and /api/trades on port {port}" + (" (token required)" if os.getenv("TRADEBOT_TOKEN") else ""))
     eng.st.log(f"tradebot {mode}: {"auto watchlist" if s.symbols == "auto" else str(len(s.symbols)) + " coins"}, swing {s.swing.enabled}, ladder {s.ladder.enabled}, equity {eng.st.equity:,.2f}")
+    for name, e in extra:
+        e.mode = "paper"
+        e.st.log(f"companion instance '{name}' (paper): {'auto watchlist' if e.s.symbols == 'auto' else str(len(e.s.symbols)) + ' coins'}, equity {e.st.equity:,.2f}")
     while True:
         stats = eng.cycle(datetime.now(timezone.utc))
         eng.st.log(f"cycle done {stats}")
+        for name, e in extra:                                   # a failure in a companion must never stop the main agent
+            try:
+                e.st.log(f"[{name}] cycle done {e.cycle(datetime.now(timezone.utc))}")
+            except Exception as ex:
+                e.st.log(f"[{name}] cycle failed: {type(ex).__name__}: {str(ex)[:160]}")
         if a.cmd == "once":
             return
         time.sleep(seconds_to_next_bar())
