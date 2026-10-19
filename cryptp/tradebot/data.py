@@ -5,7 +5,7 @@ import time
 
 import pandas as pd
 
-from ..candd import fetch_mexc
+from ..candd import _get_json, fetch_mexc
 
 
 class MarketData:
@@ -13,6 +13,7 @@ class MarketData:
         self.bars15, self.bars4h, self._fetch = bars15, bars4h, fetch
         self._c4: dict[str, tuple[float, pd.DataFrame]] = {}
         self._c15: dict[str, tuple[float, pd.DataFrame]] = {}
+        self._fund: dict[str, tuple[float, float | None]] = {}
 
     def m15(self, coin: str) -> pd.DataFrame:
         """Cached until the next 15m candle can have closed, so engines sharing this object (the main agent and a companion instance) fetch once per bar."""
@@ -34,3 +35,16 @@ class MarketData:
         nxt = (int(now // 14400) + 1) * 14400 + 5
         self._c4[coin] = (nxt, df)
         return df
+
+    def funding(self, coin: str) -> float | None:
+        """Current MEXC funding rate (fraction per period), cached 30 minutes; None when it cannot be read."""
+        now = time.time()
+        hit = self._fund.get(coin)
+        if hit and now < hit[0]:
+            return hit[1]
+        try:
+            v: float | None = float(_get_json(f"https://contract.mexc.com/api/v1/contract/funding_rate/{coin}_USDT")["data"]["fundingRate"])
+        except Exception:
+            v = None
+        self._fund[coin] = (now + 1800, v)
+        return v
