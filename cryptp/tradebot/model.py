@@ -3,14 +3,14 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
 
-SWING, LADDER = "swing", "ladder"
+SWING, LADDER, AB = "swing", "ladder", "ab"
 PENDING, OPEN, CLOSED, CANCELLED = "pending", "open", "closed", "cancelled"
 
 
 @dataclass
 class Pos:
     id: str
-    strategy: str                     # swing | ladder
+    strategy: str                     # swing | ladder | ab
     coin: str
     side: int                         # +1 long, -1 short
     status: str
@@ -34,6 +34,10 @@ class Pos:
     valid_until: str | None = None    # last candle close at which levels may still fill
     first_fill: str | None = None
     cap_bars: int = 288
+    # strategy AB (a one-level ladder with a fixed target)
+    fixed_target: float | None = None
+    size_mult: float = 1.0            # 2.0 when funding was negative at entry
+    funding: float | None = None      # funding rate seen at entry (None = unknown)
     # result
     entry: float | None = None        # swing fill / ladder filled average
     opened_at: str | None = None

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crossboard · Strategy AB</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#14171c;--muted:#5f6b7a;--line:#e3e7ec;--long:#0f8a4b;--short:#c23a3a;--accent:#2457d6;--chip:#eef1f5}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1317;--card:#171c22;--text:#e8ecf1;--muted:#97a3b2;--line:#27303a;--long:#3ecf86;--short:#ff6b6b;--accent:#7aa2ff;--chip:#202833}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:20px;margin:0 0 2px}.sub{color:var(--muted);font-size:13px}.nav{margin:4px 0 6px;font-size:13px;color:var(--muted)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.tab{border:1px solid var(--line);background:var(--card);color:var(--text);padding:7px 12px;border-radius:999px;cursor:pointer;font:inherit}
+.tab[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.tab b{opacity:.8;margin-left:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:auto}
+.stats{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-width:130px}
+.stat b{display:block;font-size:18px}.stat span{color:var(--muted);font-size:12px}
+table{width:100%;border-collapse:collapse;min-width:640px}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em;cursor:pointer;user-select:none}
+tr:last-child td{border-bottom:0}
+.long{color:var(--long);font-weight:600}.short{color:var(--short);font-weight:600}.muted{color:var(--muted)}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+.note{color:var(--muted);font-size:12px;margin-top:14px}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>Crossboard · Strategy AB</h1>
+<nav class="nav"><a id="goswing" href="/">Trend Pullback Swing</a> · <a id="goday" href="/daytrade">1H day trade</a> · <a id="gopin" href="/pinbar">Golden pin bar</a> · <a id="gosd" href="/screener-d">Sweep Reversal Ladder</a> · <b>Strategy AB</b> · <a id="gotr" href="/trades">Trading monitor ↗</a></nav>
+<div class="sub" id="meta">loading…</div>
+<div class="stats" id="stats"></div>
+<div class="bar" id="tabs"></div>
+<div class="card"><table><thead id="head"></thead><tbody id="body"></tbody></table><div id="empty" class="empty" hidden></div></div>
+<p class="note">4H closed candles on MEXC USDT perpetuals, the top perps by 24h volume (the same watchlist as the other tabs). <b>Only 25 coins were backtested</b>; the rest use the same rule with no evidence behind them (Backtested: no). Rule, <b>long</b>: a demand zone is the candle of a confirmed swing low (5 bars each side) with a bullish fair value gap within 3 bars. The zone is armed when a 4H close breaks above the last swing high before that low (<b>need to break</b>). Then the trade is a <b>limit buy at the zone midpoint</b>, valid for 20 more 4H bars, stop 0.1 ATR below the zone low, target the nearest earlier swing high at least 2.5R away. <b>Short</b> is the exact mirror: supply zone at a swing high with a bearish gap, armed by a close below the last swing low, limit sell at the midpoint, stop above the zone, target the nearest earlier swing low. <b>Order</b> rows are live limit orders; <b>Waiting</b> rows are zones where price has not yet broken the structure. Longs are sized <b>2x when the current funding rate is negative</b>, else 1x; shorts are always 1x (funding did not help them). Backtest, 25 coins, about one year, fees and slippage included: longs about +0.34R per trade (negative funding +0.34R vs +0.03R otherwise, max drawdown about 9R at 1x, about 20R with the funding rule), shorts about +0.41R (best in down markets, +0.61R), 32-35% win rate; long and short together max drawdown about 26R at 1x. The rules were tuned on the same data, so this is a paper-trade candidate, not a proven edge. Screening aid only, no orders are placed, not advice.</p>
+</main>
+<script>
+const q=new URLSearchParams(location.search), tok=q.get('token');
+const API='/api/ab'+(tok?('?token='+encodeURIComponent(tok)):'');
+if(tok){document.getElementById('goswing').href='/?token='+encodeURIComponent(tok);document.getElementById('gopin').href='/pinbar?token='+encodeURIComponent(tok);document.getElementById('goday').href='/daytrade?token='+encodeURIComponent(tok);document.getElementById('gosd').href='/screener-d?token='+encodeURIComponent(tok);document.getElementById('gotr').href='/trades?token='+encodeURIComponent(tok);}
+const TABS=[
+ {k:'order',t:'Orders (live limit)',src:'rows',f:r=>r.state==='ORDER',cols:['symbol','side','tested','price','limit','dist_to_limit_pct','stop','target','rr','risk_pct','bars_left','size','funding','vol24_m'],hint:'No armed zone with a live limit order right now.'},
+ {k:'waiting',t:'Waiting for the break',src:'rows',f:r=>r.state==='WAITING',cols:['symbol','side','tested','price','break_level','limit','stop','target','rr','vol24_m'],hint:'No zone is waiting for the structure break.'},
+ {k:'all',t:'All zones',src:'rows',f:r=>true,cols:['symbol','side','state','tested','price','limit','stop','target','rr','bars_left','vol24_m'],hint:''}];
+const LBL={symbol:'Token',side:'Side',state:'State',tested:'Backtested',price:'Price',limit:'Buy limit',dist_to_limit_pct:'To limit %',stop:'Stop',target:'Target',rr:'R:R',risk_pct:'Risk %',bars_left:'4H bars left',size:'Size',funding:'Funding',break_level:'Break level',vol24_m:'24h vol ($M)'};
+let data=null,tab='signal',sort={k:null,d:1};
+const px=v=>v==null?'–':v<1?v.toPrecision(4):v.toLocaleString(undefined,{maximumFractionDigits:v<100?4:2});
+function cell(r,c){
+ const v=r[c];
+ if(c==='symbol')return `<a href="https://www.tradingview.com/chart/?symbol=MEXC:${r.symbol}USDT.P" target="_blank" rel="noopener">${r.symbol}</a>`;
+ if(c==='tested')return v?'yes':'<span class="muted">no</span>';
+ if(c==='side')return `<span class="${v==='long'?'long':'short'}">${v.toUpperCase()}</span>`;
+ if(c==='state')return `<span class="${v==='ORDER'?'long':'muted'}">${v}</span>`;
+ if(c==='size')return v==null?'<span class="muted">–</span>':`<span class="${v>1?'long':''}">${v}x</span>`;
+ if(c==='funding')return v==null?'<span class="muted">–</span>':`<span class="${v<0?'long':''}">${(v*100).toFixed(4)}%</span>`;
+ if(['price','limit','stop','target','break_level'].includes(c))return px(v);
+ return v==null||v===''?'<span class="muted">–</span>':v}
+function render(){
+ const T=TABS.find(x=>x.k===tab);let rows=data[T.src].filter(T.f);
+ if(sort.k){const sk=sort.k;rows=[...rows].sort((a,b)=>((a[sk]??-1e18)>(b[sk]??-1e18)?1:-1)*sort.d)}
+ document.getElementById('tabs').innerHTML=TABS.map(x=>`<button class="tab" aria-pressed="${x.k===tab}" data-k="${x.k}">${x.t}<b>${data[x.src].filter(x.f).length}</b></button>`).join('');
+ document.getElementById('head').innerHTML='<tr>'+T.cols.map(c=>`<th data-c="${c}">${LBL[c]}</th>`).join('')+'</tr>';
+ document.getElementById('body').innerHTML=rows.map(r=>'<tr>'+T.cols.map(c=>`<td>${cell(r,c)}</td>`).join('')+'</tr>').join('');
+ const e=document.getElementById('empty');e.hidden=rows.length>0;e.textContent=rows.length?'':'Nothing here right now. '+T.hint;
+ const o=data.rows.filter(r=>r.state==='ORDER');
+ document.getElementById('stats').innerHTML=`<div class="stat"><b>${o.length}</b><span>live limit orders</span></div><div class="stat"><b>${o.filter(r=>r.size>1).length}</b><span>long with negative funding (2x)</span></div><div class="stat"><b>${data.rows.filter(r=>r.state==='WAITING').length}</b><span>zones waiting for the break</span></div>`;
+ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{tab=b.dataset.k;sort={k:null,d:1};render()});
+ document.querySelectorAll('th').forEach(h=>h.onclick=()=>{sort={k:h.dataset.c,d:sort.k===h.dataset.c?-sort.d:-1};render()});
+}
+async function load(){
+ try{const r=await fetch(API);if(!r.ok)throw new Error(r.status===401?'token required (add ?token=…)':'HTTP '+r.status);data=await r.json();
+  const m=document.getElementById('meta');
+  m.textContent=data.updated?`Updated ${new Date(data.updated).toLocaleString()} · ${data.scanned} coins scanned${data.scanning?' · refreshing…':''}${data.error?' · last error: '+data.error:''}`:(data.error?'Error: '+data.error:'First scan running, this takes about a minute…');
+  if(data.rows.length||data.updated)render();
+ }catch(e){document.getElementById('meta').textContent=String(e.message||e)}
+}
+load();setInterval(load,60000);
+</script>
+</body>
+</html>

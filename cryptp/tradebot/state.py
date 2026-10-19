@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .model import CLOSED, Pos
 
+AB_COLS = ["id", "coin", "side", "opened_at", "closed_at", "entry", "exit_price", "exit_reason", "r", "size_mult", "funding", "pnl_usd", "rr_planned"]
 TRADE_COLS = ["id", "strategy", "coin", "side", "opened_at", "closed_at", "entry", "exit_price", "exit_reason", "qty", "pnl_usd", "fees_usd", "r"]
 
 
@@ -65,6 +66,16 @@ class State:
                 w.writerow(TRADE_COLS)
             w.writerow([p.id, p.strategy, p.coin, "long" if p.side > 0 else "short", p.opened_at, p.closed_at, p.entry, p.exit_price,
                         p.exit_reason, round(p.filled_qty or p.qty, 8), round(p.pnl_usd, 4), round(p.fees_usd, 4), round(p.r or 0.0, 4)])
+
+        if p.strategy == "ab":                                  # Strategy AB report: R split by the funding rule (read by status.build_status)
+            g = self.dir / "ab_trades.csv"
+            new = not g.exists()
+            with g.open("a", newline="") as fh:
+                w = csv.writer(fh)
+                if new:
+                    w.writerow(AB_COLS)
+                w.writerow([p.id, p.coin, "long" if p.side > 0 else "short", p.opened_at, p.closed_at, p.entry, p.exit_price, p.exit_reason, round(p.r or 0.0, 4), p.size_mult,
+                            "" if p.funding is None else p.funding, round(p.pnl_usd, 4), round(p.rr, 2)])
 
     def log(self, msg: str) -> None:
         line = f"{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}Z {msg}"

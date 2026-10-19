@@ -92,12 +92,12 @@ def _ladder_candle(pos, t_close, o, h, l, c, costs, ev):
                 newly.append(k)
     elif can_fill and not any(pos.filled):
         pos.status, pos.note = CANCELLED, "closed beyond the gap before any fill"
-        ev.append(f"{pos.coin}: ladder cancelled ({pos.note})")
+        ev.append(f"{pos.coin}: {pos.strategy} cancelled ({pos.note})")
         return
     if not any(pos.filled):
         if not can_fill:
             pos.status, pos.note = CANCELLED, "ladder expired unfilled"
-            ev.append(f"{pos.coin}: ladder cancelled ({pos.note})")
+            ev.append(f"{pos.coin}: {pos.strategy} cancelled ({pos.note})")
         return
     if newly:
         for k in newly:
@@ -110,8 +110,8 @@ def _ladder_candle(pos, t_close, o, h, l, c, costs, ev):
         wf = sum(w for w, f in zip(pos.weights, pos.filled) if f)
         pos.entry = sum(p * w for p, w, f in zip(pos.levels, pos.weights, pos.filled) if f) / wf
         risk = (pos.entry - pos.stop) * d
-        pos.target = pos.entry + d * pos.rr * risk
-        ev.append(f"{pos.coin}: ladder levels filled {[pos.levels[k] for k in newly]} avg {pos.entry:.6g} target {pos.target:.6g}")
+        pos.target = pos.fixed_target if pos.fixed_target else pos.entry + d * pos.rr * risk
+        ev.append(f"{pos.coin}: {pos.strategy} levels filled {[pos.levels[k] for k in newly]} avg {pos.entry:.6g} target {pos.target:.6g}")
     qty = pos.filled_qty
     stop_hit = l <= pos.stop if d > 0 else h >= pos.stop
     tgt_hit = h >= pos.target if d > 0 else l <= pos.target
@@ -124,4 +124,4 @@ def _ladder_candle(pos, t_close, o, h, l, c, costs, ev):
     elif (t_close - BAR - first) / BAR >= pos.cap_bars - 1:
         _finish(pos, c, qty, t_close, "time cap", costs, True)
     if not pos.active:
-        ev.append(f"{pos.coin}: ladder closed on {pos.exit_reason} {pos.r:+.2f}R")
+        ev.append(f"{pos.coin}: {pos.strategy} closed on {pos.exit_reason} {pos.r:+.2f}R")

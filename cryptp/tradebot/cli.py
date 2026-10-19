@@ -25,7 +25,7 @@ def build_engine(a, s, md: MarketData | None = None, venue: str | None = None) -
     elif venue == "bybit-demo":
         from .live import BybitDemoBroker
         broker = BybitDemoBroker(s, armed=True)
-    eng = Engine(s, st, md.m15, md.h4, broker=broker)
+    eng = Engine(s, st, md.m15, md.h4, broker=broker, funding=md.funding)
     if s.orchestrator_allowed and (getattr(a, "orchestrator", False) or os.getenv("ORCHESTRATOR_ENABLED", "").lower() == "yes"):
         from ..fundamentals import FundamentalsService
         from ..orchestrator import Orchestrator, make_reviewer, portfolio_state
@@ -63,7 +63,7 @@ def status(s) -> str:
     f = Path(s.state_dir) / "trades.csv"
     if f.exists():
         rows = list(csv.DictReader(f.open()))
-        for name in ("swing", "ladder", None):
+        for name in ("swing", "ladder", "ab", None):
             rs = [float(r["r"]) for r in rows if name is None or r["strategy"] == name]
             if rs:
                 wins = sum(r > 0 for r in rs)
@@ -121,7 +121,7 @@ def main(argv=None) -> None:
         extras = {name: (Path(e.s.state_dir) / "status.json", companion_dash(e.s)) for name, e in extra}
         serve(Path(s.state_dir) / "status.json", port, os.getenv("TRADEBOT_TOKEN", ""), dash, extras)
         eng.st.log(f"serving the dashboard (/) and /api/trades on port {port}" + (" (token required)" if os.getenv("TRADEBOT_TOKEN") else ""))
-    eng.st.log(f"tradebot {mode}: {"auto watchlist" if s.symbols == "auto" else str(len(s.symbols)) + " coins"}, swing {s.swing.enabled}, ladder {s.ladder.enabled}, equity {eng.st.equity:,.2f}")
+    eng.st.log(f"tradebot {mode}: {"auto watchlist" if s.symbols == "auto" else str(len(s.symbols)) + " coins"}, swing {s.swing.enabled}, ladder {s.ladder.enabled}, ab {s.ab.enabled}, equity {eng.st.equity:,.2f}")
     for name, e in extra:
         e.mode = "paper"
         e.st.log(f"companion instance '{name}' (paper): {'auto watchlist' if e.s.symbols == 'auto' else str(len(e.s.symbols)) + ' coins'}, equity {e.st.equity:,.2f}")

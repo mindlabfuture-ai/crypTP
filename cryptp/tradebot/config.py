@@ -14,6 +14,7 @@ from ..candd import SYMBOLS  # noqa: F401  (the 25 coins both strategies were ba
 class Risk:
     swing_risk_pct: float = 0.20          # % of equity risked per Trend Pullback Swing trade (spec: 0.1 to 0.25)
     ladder_risk_pct: float = 0.20         # % of equity risked per Sweep Reversal Ladder if every level fills
+    ab_risk_pct: float = 0.25             # % of equity risked per Strategy AB trade (doubled by the funding rule when funding < 0)
     max_daily_loss_pct: float = 1.0       # no new entries once realized loss since 00:00 UTC reaches this % of day-start equity
     max_open_positions: int = 6           # open + pending ladders, both strategies together
     max_open_risk_pct: float = 1.5        # sum of risk budgets of everything open or pending
@@ -56,6 +57,22 @@ class Ladder:
 
 
 @dataclass
+class Ab:
+    """Strategy AB (cryptp/ab.py): 4H FVG demand zone + structure break, limit at the zone midpoint. Off by default; run it as its own instance (strategy-ab.yaml)."""
+    enabled: bool = False
+    allow_long: bool = True
+    allow_short: bool = True              # the short mirror (backtest: +0.41R per trade, best in down markets)
+    nmaj: int = 5
+    valid_bars: int = 20                  # 4H bars the limit order stays valid after arming
+    cap_bars: int = 100                   # 4H bars a filled trade may stay open
+    min_rr: float = 2.5
+    buf_atr: float = 0.1
+    funding_boost: bool = True            # LONGS only: size x funding_mult when the current funding rate is negative (backtest: this is where the long edge is)
+    funding_mult: float = 2.0
+    grace_minutes: int = 30               # an order is only placed if the arming 4H candle closed this recently
+
+
+@dataclass
 class Live:
     enabled: bool = False                 # switch 1 of 4 (also needs CRYPTP_LIVE=yes, MEXC keys, --live)
     max_order_usd: float = 50.0           # hard cap on the notional of any single order
@@ -87,6 +104,7 @@ class Settings:
     costs: Costs = field(default_factory=Costs)
     swing: Swing = field(default_factory=Swing)
     ladder: Ladder = field(default_factory=Ladder)
+    ab: Ab = field(default_factory=Ab)
     live: Live = field(default_factory=Live)
 
 

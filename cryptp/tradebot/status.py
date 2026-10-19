@@ -14,7 +14,25 @@ from urllib.parse import parse_qs, urlparse
 from .model import SWING
 from .state import State
 
-STRAT = {"swing": "Trend Pullback Swing", "ladder": "Sweep Reversal Ladder"}
+STRAT = {"swing": "Trend Pullback Swing", "ladder": "Sweep Reversal Ladder", "ab": "Strategy AB"}
+
+
+def ab_report(f: Path) -> dict | None:
+    """Strategy AB reporting: closed trades, R per unit of risk and R after the funding sizing rule; split by side, and longs by the funding sign at entry."""
+    if not f.exists():
+        return None
+    rows = list(csv.DictReader(f.open()))
+    def agg(rs):
+        r = [float(x["r"]) for x in rs]
+        return dict(trades=len(r), win_pct=round(100 * sum(v > 0 for v in r) / len(r), 1) if r else None, avg_r=round(sum(r) / len(r), 3) if r else None,
+                    total_r=round(sum(r), 2), sized_r=round(sum(float(x["r"]) * float(x["size_mult"]) for x in rs), 2))
+    longs = [x for x in rows if x["side"] == "long"]
+    neg = [x for x in longs if x["funding"] != "" and float(x["funding"]) < 0]
+    other = [x for x in longs if x["funding"] != "" and float(x["funding"]) >= 0]
+    unknown = [x for x in longs if x["funding"] == ""]
+    return dict(all=agg(rows), long=agg(longs), short=agg([x for x in rows if x["side"] == "short"]),
+                funding_negative=agg(neg), funding_other=agg(other), funding_unknown=agg(unknown),
+                recent=rows[-20:][::-1])
 
 
 def build_status(st: State, marks: dict[str, float], mode: str, symbols: list[str]) -> dict:
@@ -35,11 +53,12 @@ def build_status(st: State, marks: dict[str, float], mode: str, symbols: list[st
     if f.exists():
         closed = list(csv.DictReader(f.open()))
     rs = {}
-    for name in ("swing", "ladder", "all"):
+    for name in ("swing", "ladder", "ab", "all"):
         r = [float(x["r"]) for x in closed if name == "all" or x["strategy"] == name]
         rs[name] = dict(trades=len(r), win_pct=round(100 * sum(v > 0 for v in r) / len(r), 1) if r else None,
                         avg_r=round(sum(r) / len(r), 3) if r else None, total_r=round(sum(r), 2))
-    return dict(updated=datetime.now(timezone.utc).isoformat(timespec="seconds"), mode=mode, symbols=len(symbols), equity=round(st.equity, 2),
+    ab = ab_report(st.dir / "ab_trades.csv")
+    return dict(ab=ab, updated=datetime.now(timezone.utc).isoformat(timespec="seconds"), mode=mode, symbols=len(symbols), equity=round(st.equity, 2),
                 start_equity=round(st.start_equity, 2), day_pnl=round(st.day_pnl, 2), day_entries=st.day_entries, cum_r=round(st.cum_r, 2), peak_r=round(st.peak_r, 2),
                 halt=st.halt or None, watchlist=list(symbols), open=opened, stats=rs, recent=closed[-30:][::-1])
 

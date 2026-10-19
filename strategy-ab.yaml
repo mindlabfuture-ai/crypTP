@@ -1,0 +1,27 @@
+# Strategy AB paper instance: 4H long and short, FVG demand/supply zone + structure break, limit at the zone midpoint (cryptp/ab.py).
+# Runs next to the main TRADER in the same process (env TRADEBOT_ALSO=strategy-ab.yaml, comma-separate to add strategy-a.yaml). Own state, equity, ledger,
+# dashboard (/strategy-ab/) and report. Paper only: no live section, no BRAINER review. Scans the whole auto watchlist, not only the 25 backtested coins.
+title: "Strategy AB paper trading"
+scorecard: false             # the scorecard is swing-specific; the AB report below the strategy table replaces it
+equity: 1000                 # own paper account (USDT), independent of the main TRADER
+state_dir: state/strategy-ab # on Railway the companion state sits next to the main one, in a folder named after this file
+ledger_in_state: true
+orchestrator_allowed: false
+symbols: auto
+universe: {top: 150, min_volume_usd: 2000000, refresh_minutes: 60}
+risk:
+  ab_risk_pct: 0.25          # % of equity per trade; longs doubled when funding is negative at placement (backtest: +0.34R vs +0.03R); shorts always 1x
+  max_open_positions: 12     # open + pending orders
+  max_open_risk_pct: 5.0
+  max_daily_loss_pct: 2.0
+  max_leverage: 3.0
+  max_gross_leverage: 4.0
+  max_drawdown_r: 35         # backtest peak-to-trough: longs with the 2x rule about 20R, long+short about 26R at 1x (in sample); halt past 35R
+swing: {enabled: false}
+ladder: {enabled: false}
+ab:
+  enabled: true
+  allow_long: true
+  allow_short: true          # the mirror: supply zone, break below the last swing low, limit sell (backtest +0.41R per trade, best in down markets)
+  funding_boost: true
+  funding_mult: 2.0

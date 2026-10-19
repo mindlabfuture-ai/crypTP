@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-STRATEGY_NAMES = {"swing": "trend_pullback_swing", "ladder": "sweep_reversal_ladder"}
+STRATEGY_NAMES = {"swing": "trend_pullback_swing", "ladder": "sweep_reversal_ladder", "ab": "strategy_ab"}
 
 
 def make_setup(pos_id: str, strategy: str, coin: str, side: int, entry: float, stop: float, targets: list[float], risk_pct: float,

@@ -111,7 +111,8 @@ def build_dashboard(s: Settings, news: NewsCache) -> dict:
     sd = Path(s.state_dir)
     status = _read_json(sd / "status.json")
     open_risk = sum(p["risk_pct"] for p in (status or {}).get("open", []))
-    limits = asdict(s.risk) | dict(max_trades_per_day=s.risk.max_trades_per_day, swing_rr=s.swing.rr, swing_enabled=s.swing.enabled, ladder_enabled=s.ladder.enabled)
+    limits = asdict(s.risk) | dict(max_trades_per_day=s.risk.max_trades_per_day, swing_rr=s.swing.rr, swing_enabled=s.swing.enabled, ladder_enabled=s.ladder.enabled, ab_enabled=s.ab.enabled,
+                                                 ab_funding_mult=s.ab.funding_mult if s.ab.funding_boost else 1.0)
     usage = None
     if status:
         usage = dict(open_positions=len(status["open"]), open_risk_pct=round(open_risk, 3),
@@ -233,8 +234,9 @@ def render(d: dict, now: str = "") -> str:
              (row("New entries today (UTC)", u.get("trades_today"), lim["max_trades_per_day"], "{:.0f}") if lim.get("max_trades_per_day") else "") +
              row("Daily realized loss, %", u.get("day_loss_pct"), lim["max_daily_loss_pct"]) +
              row("Drawdown from peak, R", u.get("drawdown_r"), lim["max_drawdown_r"], "{:.1f}") +
-             f"</table></div><div class=sub>Per trade: " + (f"fixed {lim['fixed_notional_usd']:g} USDT notional" if lim.get("fixed_notional_usd") else f"swing {lim['swing_risk_pct']}%, ladder {lim['ladder_risk_pct']}% of equity") + f". Max leverage {lim['max_leverage']}x per position, "
-             f"{lim['max_gross_leverage']}x gross. Swing {'on' if lim['swing_enabled'] else 'off'}, ladder {'on' if lim['ladder_enabled'] else 'off'}.</div>")
+             f"</table></div><div class=sub>Per trade: " + (f"fixed {lim['fixed_notional_usd']:g} USDT notional" if lim.get("fixed_notional_usd") else (f"AB {lim['ab_risk_pct']}% of equity, x{lim['ab_funding_mult']:g} when funding is negative" if lim.get("ab_enabled") and not lim["swing_enabled"] and not lim["ladder_enabled"]
+                                                                       else f"swing {lim['swing_risk_pct']}%, ladder {lim['ladder_risk_pct']}% of equity")) + f". Max leverage {lim['max_leverage']}x per position, "
+             f"{lim['max_gross_leverage']}x gross. Swing {'on' if lim['swing_enabled'] else 'off'}, ladder {'on' if lim['ladder_enabled'] else 'off'}, AB {'on' if lim.get('ab_enabled') else 'off'}.</div>")
 
     o = d["orchestrator"]
     b.append(f"<h2>Brainer decisions <span class=mute>({'ON' if o['enabled'] else 'off: set ORCHESTRATOR_ENABLED=yes'}"
@@ -258,11 +260,25 @@ def render(d: dict, now: str = "") -> str:
         if not st["open"]:
             b.append("<tr><td colspan=10 class=mute>Nothing open.</td></tr>")
         b.append("</table></div><h2>Trader: by strategy</h2><div class=wrap><table><tr><th>Strategy</th><th>Trades</th><th>Win</th><th>Avg R</th><th>Total R</th></tr>")
-        for k, name in (("swing", "Trend Pullback Swing"), ("ladder", "Sweep Reversal Ladder")):
-            s = st["stats"][k]
+        for k, name in (("swing", "Trend Pullback Swing"), ("ladder", "Sweep Reversal Ladder"), ("ab", "Strategy AB")):
+            s = st["stats"].get(k) or dict(trades=0, win_pct=None, avg_r=None, total_r=0.0)
+            if not s["trades"] and not lim.get(f"{k}_enabled"):
+                continue                                   # a strategy this instance does not run and never traded
             b.append(f"<tr><td>{name}</td><td>{s['trades']}</td><td>{_n(s['win_pct'], '{:.0f}%')}</td><td class='{_cls(s['avg_r'])}'>{_n(s['avg_r'], '{:+.2f}')}</td>"
                      f"<td class='{_cls(s['total_r'])}'>{_n(s['total_r'], '{:+.1f}')}</td></tr>")
-        b.append("</table></div><h2>Trader: closed trades (last 30)</h2><div class=wrap><table><tr><th>Closed</th><th>Strategy</th><th>Coin</th><th>Side</th><th>Entry</th><th>Exit</th><th>Why</th><th>PnL</th><th>R</th></tr>")
+        b.append("</table></div>")
+        ab = st.get("ab")
+        if lim.get("ab_enabled") and ab:
+            b.append("<h2>Strategy AB report</h2><div class=wrap><table><tr><th>Side / funding at entry (longs)</th><th>Trades</th><th>Win</th><th>Avg R</th><th>Total R</th><th>R after sizing</th></tr>")
+            for label, k in (("long", "long"), (f"long, funding negative (x{lim.get('ab_funding_mult', 1):g})", "funding_negative"), ("long, funding zero or positive (x1)", "funding_other"),
+                             ("long, funding unknown (x1)", "funding_unknown"), ("short", "short"), ("all", "all")):
+                a = ab[k]
+                if k in ("funding_unknown", "short") and not a["trades"]:
+                    continue
+                b.append(f"<tr><td>{label}</td><td>{a['trades']}</td><td>{_n(a['win_pct'], '{:.0f}%')}</td><td class='{_cls(a['avg_r'])}'>{_n(a['avg_r'], '{:+.2f}')}</td>"
+                         f"<td class='{_cls(a['total_r'])}'>{_n(a['total_r'], '{:+.1f}')}</td><td class='{_cls(a['sized_r'])}'>{_n(a['sized_r'], '{:+.1f}')}</td></tr>")
+            b.append("</table></div><div class=sub>Backtest: longs +0.34R per trade with negative funding, +0.03R otherwise; shorts about +0.41R either way (best in down markets). Judge this instance on these rows after 100 trades.</div>")
+        b.append("<h2>Trader: closed trades (last 30)</h2><div class=wrap><table><tr><th>Closed</th><th>Strategy</th><th>Coin</th><th>Side</th><th>Entry</th><th>Exit</th><th>Why</th><th>PnL</th><th>R</th></tr>")
         for t in st["recent"]:
             b.append(f"<tr><td>{e(str(t.get('closed_at', ''))[:16].replace('T', ' '))}</td><td>{e(t.get('strategy', ''))}</td><td>{e(t.get('coin', ''))}</td><td>{e(t.get('side', ''))}</td>"
                      f"<td>{_px(t.get('entry'))}</td><td>{_px(t.get('exit_price'))}</td><td>{e(t.get('exit_reason', ''))}</td>"
@@ -273,5 +289,9 @@ def render(d: dict, now: str = "") -> str:
         wl = st.get("watchlist") or []
         if wl:
             b.append(f"<h2>Watchlist ({len(wl)} coins scanned every 15 min)</h2><div class='sub chips'>" + "".join(f"<span>{e(c)}</span>" for c in wl) + "</div>")
-    b.append("<p class=sub>Backtest basis: swing +0.29R per trade over 4 years, ladder about +0.43R from one year (an upper estimate). Not advice.</p></main></body></html>")
+    only_ab = lim.get("ab_enabled") and not lim["swing_enabled"] and not lim["ladder_enabled"]
+    basis = ("Backtest basis: Strategy AB, 25 coins, about one year, fees and slippage included, in sample: longs about +0.34R per trade at the midpoint limit (negative funding +0.34R vs +0.03R otherwise), "
+             "shorts about +0.41R. A paper-trade candidate, not a proven edge. Not advice." if only_ab else
+             "Backtest basis: swing +0.29R per trade over 4 years, ladder about +0.43R from one year (an upper estimate). Not advice.")
+    b.append(f"<p class=sub>{basis}</p></main></body></html>")
     return "".join(b)
