@@ -30,7 +30,7 @@ a{color:var(--accent)}
 <body>
 <main>
 <h1>Crossboard · Strategy AB</h1>
-<nav class="nav"><a id="goswing" href="/">Trend Pullback Swing</a> · <a id="goday" href="/daytrade">1H day trade</a> · <a id="gopin" href="/pinbar">Golden pin bar</a> · <a id="gosd" href="/screener-d">Sweep Reversal Ladder</a> · <b>Strategy AB</b> · <a id="gotr" href="/trades">Trading monitor ↗</a></nav>
+<nav class="nav"><a id="goswing" href="/">Trend Pullback Swing</a> · <a id="goday" href="/daytrade">1H day trade</a> · <a id="gosd" href="/screener-d">Sweep Reversal Ladder</a> · <b>Strategy AB</b> · <a id="gotr" href="/trades">Trading monitor ↗</a></nav>
 <div class="sub" id="meta">loading…</div>
 <div class="stats" id="stats"></div>
 <div class="bar" id="tabs"></div>
@@ -40,7 +40,7 @@ a{color:var(--accent)}
 <script>
 const q=new URLSearchParams(location.search), tok=q.get('token');
 const API='/api/ab'+(tok?('?token='+encodeURIComponent(tok)):'');
-if(tok){document.getElementById('goswing').href='/?token='+encodeURIComponent(tok);document.getElementById('gopin').href='/pinbar?token='+encodeURIComponent(tok);document.getElementById('goday').href='/daytrade?token='+encodeURIComponent(tok);document.getElementById('gosd').href='/screener-d?token='+encodeURIComponent(tok);document.getElementById('gotr').href='/trades?token='+encodeURIComponent(tok);}
+if(tok){document.getElementById('goswing').href='/?token='+encodeURIComponent(tok);document.getElementById('goday').href='/daytrade?token='+encodeURIComponent(tok);document.getElementById('gosd').href='/screener-d?token='+encodeURIComponent(tok);document.getElementById('gotr').href='/trades?token='+encodeURIComponent(tok);}
 const TABS=[
  {k:'order',t:'Orders (live limit)',src:'rows',f:r=>r.state==='ORDER',cols:['symbol','side','tested','price','limit','dist_to_limit_pct','stop','target','rr','risk_pct','bars_left','size','funding','vol24_m'],hint:'No armed zone with a live limit order right now.'},
  {k:'waiting',t:'Waiting for the break',src:'rows',f:r=>r.state==='WAITING',cols:['symbol','side','tested','price','break_level','limit','stop','target','rr','vol24_m'],hint:'No zone is waiting for the structure break.'},

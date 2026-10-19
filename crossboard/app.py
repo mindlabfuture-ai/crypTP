@@ -4,7 +4,6 @@ Background thread scans the top perps by 24h volume every REFRESH_MIN minutes (c
   GET /            the dashboard page
   GET /api/data    JSON snapshot
   GET /daytrade    1H day-trade tab (daytrade.py), JSON at /api/daytrade
-  GET /pinbar      Golden pin bar short tab (pinbar.py, 4H, top perps by volume plus the 25 backtest coins; env PIN_TOP, PIN_MINVOL), JSON at /api/pinbar
   GET /ab          Strategy AB tab (ab.py: 4H FVG demand zone + structure break, limit at the zone midpoint, 2x when funding < 0; env AB_TOP, AB_MINVOL), JSON at /api/ab
   GET /screener-d  Sweep Reversal Ladder tab (candidate D, candd.py: weekly sweep + CHoCH + 15m FVG ladder, 4H bias + 200 EMA slope), JSON at /api/screener-d
   GET /trades      redirect to the tradebot worker's live monitor page (env TRADEBOT_URL, TRADEBOT_TOKEN); crossboard itself only screens
@@ -18,7 +17,7 @@ from datetime import datetime, timezone
 import numpy as np, pandas as pd
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
-import abcore, ab, candd, daytrade, pinbar
+import abcore, ab, candd, daytrade
 
 BASE = "https://contract.mexc.com/api/v1/contract"
 TOP = int(os.getenv("TOP", "150")); MINVOL = float(os.getenv("MINVOL", "2000000")); REFRESH = int(os.getenv("REFRESH_MIN", "15")) * 60
@@ -152,7 +151,6 @@ def loop():
 app = FastAPI(title="crossboard")
 threading.Thread(target=loop, daemon=True).start()
 daytrade.start(get, tg, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
-pinbar.start(get, tg, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
 ab.start(get, tg, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
 # candidate D tab: same universe rule as the swing tab (top TOP perps by volume), 15m + 4H candles, refreshed in the background
 SCREEN_D = candd.ScreenerDService(lambda c: candd.fetch_mexc(c, "Min15", 3600), lambda c: candd.fetch_mexc(c, "Hour4", 1500),
@@ -179,14 +177,6 @@ def data(request: Request):
 def api_daytrade(request: Request):
     check(request); return JSONResponse(daytrade.STATE | {"telegram": bool(TG_TOKEN and TG_CHAT)})
 
-@app.get("/api/pinbar")
-def api_pinbar(request: Request):
-    check(request); return JSONResponse(pinbar.STATE | {"telegram": bool(TG_TOKEN and TG_CHAT)})
-
-@app.get("/pinbar")
-def pinbar_page(request: Request):
-    check(request); return FileResponse(os.path.join(os.path.dirname(__file__), "static", "pinbar.html"))
-
 @app.get("/api/ab")
 def api_ab(request: Request):
     check(request); return JSONResponse(ab.STATE | {"telegram": bool(TG_TOKEN and TG_CHAT)})
@@ -206,7 +196,7 @@ def api_screener_d(request: Request):
 def screener_d_page(request: Request):
     check(request)
     q = ("?token=" + html.escape(request.query_params["token"], quote=True)) if TOKEN else ""
-    nav = f'<div style="margin-bottom:10px;font-size:14px"><a href="/{q}">Trend Pullback Swing</a> · <a href="/daytrade{q}">1H day trade</a> · <a href="/pinbar{q}">Golden pin bar</a> · <b>Sweep Reversal Ladder</b> · <a href="/ab{q}">Strategy AB</a> · <a href="/trades{q}">Trading monitor ↗</a></div>'
+    nav = f'<div style="margin-bottom:10px;font-size:14px"><a href="/{q}">Trend Pullback Swing</a> · <a href="/daytrade{q}">1H day trade</a> · <b>Sweep Reversal Ladder</b> · <a href="/ab{q}">Strategy AB</a> · <a href="/trades{q}">Trading monitor ↗</a></div>'
     rep = SCREEN_D.get(block=False)
     return HTMLResponse(candd.render_scanning(SCREEN_D.progress, nav) if rep is None else candd.render_html(rep, nav=nav))
 

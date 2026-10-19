@@ -30,7 +30,7 @@ a{color:var(--accent)}
 <body>
 <main>
 <h1>Crossboard · 1H day trade</h1>
-<nav class="nav"><a id="goswing" href="/">Trend Pullback Swing</a> · <b>1H day trade</b> · <a id="gopin" href="/pinbar">Golden pin bar</a> · <a id="gosd" href="/screener-d">Sweep Reversal Ladder</a> · <a id="goab" href="/ab">Strategy AB</a> · <a id="gotr" href="/trades">Trading monitor ↗</a></nav>
+<nav class="nav"><a id="goswing" href="/">Trend Pullback Swing</a> · <b>1H day trade</b> · <a id="gosd" href="/screener-d">Sweep Reversal Ladder</a> · <a id="goab" href="/ab">Strategy AB</a> · <a id="gotr" href="/trades">Trading monitor ↗</a></nav>
 <div class="sub" id="meta">loading…</div>
 <div class="stats" id="stats"></div>
 <div class="bar" id="tabs"></div>
@@ -40,7 +40,7 @@ a{color:var(--accent)}
 <script>
 const q=new URLSearchParams(location.search), tok=q.get('token');
 const API='/api/daytrade'+(tok?('?token='+encodeURIComponent(tok)):'');
-if(tok){document.getElementById('goswing').href='/?token='+encodeURIComponent(tok);document.getElementById('gopin').href='/pinbar?token='+encodeURIComponent(tok);document.getElementById('gosd').href='/screener-d?token='+encodeURIComponent(tok);document.getElementById('goab').href='/ab?token='+encodeURIComponent(tok);document.getElementById('gotr').href='/trades?token='+encodeURIComponent(tok);}
+if(tok){document.getElementById('goswing').href='/?token='+encodeURIComponent(tok);document.getElementById('gosd').href='/screener-d?token='+encodeURIComponent(tok);document.getElementById('goab').href='/ab?token='+encodeURIComponent(tok);document.getElementById('gotr').href='/trades?token='+encodeURIComponent(tok);}
 const TABS=[
  {k:'signal',t:'Signals',src:'rows',f:r=>r.signal,cols:['symbol','signal','price','stop','target','risk_pct','rsi','vol24_m'],hint:'Entry rule met on the last closed 1H candle. Enter at the next 1H open.'},
  {k:'watch',t:'Setups (need confirmation)',src:'rows',f:r=>r.watch,cols:['symbol','watch','price','rsi','conf','j','atr_pct','vol24_m'],hint:'Recent 7-day break and RSI extreme on all three frames, but fewer than 2 of MACD / KDJ / Bollinger agree yet.'},
