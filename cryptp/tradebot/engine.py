@@ -20,6 +20,7 @@ from .config import Settings, ledger_file
 from ..ab import AbParams, ab_orders
 from .model import AB, CANCELLED, CLOSED, LADDER, OPEN, PENDING, SWING, Pos
 from .ledger import Ledger
+from .notify import armed_text, entry_text
 from .risk import RiskManager
 from .setups import make_setup
 from .signals import ladder_setup, swing_signal
@@ -44,9 +45,11 @@ class NullBroker:
 
 class Engine:
     def __init__(self, s: Settings, state: State, fetch15: Fetch, fetch4h: Fetch, broker=None, reviewer: Reviewer | None = None,
-                 universe: Callable[[], list[str]] | None = None, workers: int = 4, funding: Callable[[str], "float | None"] | None = None):
+                 universe: Callable[[], list[str]] | None = None, workers: int = 4, funding: Callable[[str], "float | None"] | None = None,
+                 notify: Callable[[str], None] | None = None):
         self.s, self.st, self.fetch15, self.fetch4h = s, state, fetch15, fetch4h
         self.funding = funding
+        self.notify = notify
         self._universe_fn = universe or (lambda: fetch_universe(s.universe.top, s.universe.min_volume_usd, NONCRYPTO | set(s.universe.exclude)))
         self._universe: list[str] = []
         self._universe_at = 0.0
@@ -60,6 +63,21 @@ class Engine:
     # ---- helpers ----
     def _say(self, msg: str) -> None:
         self.st.log(msg)
+
+    def _tell(self, text: str) -> None:
+        """Telegram, best effort: a failed send never affects trading."""
+        if self.notify:
+            try:
+                self.notify(text)
+            except Exception as e:
+                self._say(f"telegram send failed: {type(e).__name__}")
+
+    def _announce_new(self, pos: Pos) -> None:
+        """After a setup is registered and the first candles are processed: a resting entry is a watchlist alert, an instant fill is an entry."""
+        if pos.status == PENDING:
+            self._tell(armed_text(self.s.title, pos))
+        elif pos.status == OPEN:
+            self._tell(entry_text(self.s.title, pos))
 
     def _free(self, coin: str) -> bool:
         return not any(p.coin == coin and p.active for p in self.st.positions)
@@ -157,6 +175,7 @@ class Engine:
                 self._say(line)
             if was == PENDING and pos.status == OPEN:
                 stats["opened"] += 1
+                self._tell(entry_text(self.s.title, pos))
             if lines and pos.status == OPEN:                    # a fill (swing entry or more ladder levels): live brokers re-arm stop and target
                 self.broker.on_update(pos)
             if not pos.active:
@@ -219,6 +238,7 @@ class Engine:
             self._say(line)
         if pos.status == OPEN:
             self.broker.on_update(pos)
+        self._announce_new(pos)
         return True
 
     def _try_ladder(self, coin: str, m15: pd.DataFrame, h4: pd.DataFrame, now: datetime) -> bool:
@@ -269,6 +289,7 @@ class Engine:
             self._say(line)
         if pos.status == OPEN:
             self.broker.on_update(pos)
+        self._announce_new(pos)
         return True
 
     def _try_ab(self, coin: str, m15: pd.DataFrame, h4: pd.DataFrame, now: datetime) -> bool:
@@ -335,4 +356,5 @@ class Engine:
             self._say(line)
         if pos.status == OPEN:
             self.broker.on_update(pos)
+        self._announce_new(pos)
         return True

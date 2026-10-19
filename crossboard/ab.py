@@ -12,7 +12,6 @@ BASE = "https://contract.mexc.com/api/v1/contract"
 COINS = "ADA APT ARB ATOM AVAX BEAT BNB BTC DOGE DOT ETH GRASS HBAR INJ LINK LTC NEAR OP SEI SOL SUI TIA TRX WLD XRP".split()
 TOP = int(os.getenv("AB_TOP", "150")); MINVOL = float(os.getenv("AB_MINVOL", "2000000")); STEP = 14400; BARS = 600
 STATE = {"rows": [], "updated": None, "scanned": 0, "error": None, "scanning": False}
-SEEN = set(); FIRST = True
 
 def klines(get, sym):
     now = int(time.time()); d = get(f"{BASE}/kline/{sym}?interval=Hour4&start={now - BARS * STEP}&end={now}")
@@ -44,20 +43,7 @@ def universe(get, exclude=()):
     tk = [x for x in tk if not x["symbol"][:-5].endswith("STOCK") and x["symbol"][:-5] not in exclude]
     return [(x["symbol"], x["amount24"]) for x in sorted(tk, key=lambda x: -x["amount24"])[:TOP]]
 
-def alerts(rows, tg):
-    global FIRST
-    new = [r for r in rows if r["state"] == "ORDER" and ("ab", r["symbol"], r["side"], r["key"]) not in SEEN]
-    for r in rows:
-        if r["state"] == "ORDER": SEEN.add(("ab", r["symbol"], r["side"], r["key"]))
-    if FIRST: FIRST = False; return
-    for r in new:
-        f = r["funding"]; fx = "short: no funding rule" if r["side"] == "short" else "funding unknown" if f is None else f"funding {f * 100:+.4f}% -> size {r['size']}x"
-        tg(f"STRATEGY AB {r['side'].upper()} ORDER {r['symbol']} (4H close){'' if r['tested'] else ' - NOT in the backtest'}\n{'Buy' if r['side'] == 'long' else 'Sell'} limit {px(r['limit'])} (zone midpoint), valid {r['bars_left']} more 4H bars\n"
-           f"Stop {px(r['stop'])} ({r['risk_pct']}% {'below' if r['side'] == 'long' else 'above'})\nTarget {px(r['target'])} (R:R {r['rr']})\n{fx}\nPaper-trade candidate only. Check the chart first.\n"
-           f"https://www.tradingview.com/chart/?symbol=MEXC:{r['symbol']}USDT.P")
-        time.sleep(0.4)
-
-def scan(get, tg, exclude=()):
+def scan(get, exclude=()):
     STATE["scanning"] = True
     try:
         rows = []; uni = universe(get, exclude)
@@ -69,15 +55,14 @@ def scan(get, tg, exclude=()):
         for r in rows:
             if r["state"] == "ORDER":                       # funding only for live orders, to keep the scan light
                 r["funding"] = funding(get, r["symbol"] + "_USDT"); r["size"] = 2 if r["side"] == "long" and r["funding"] is not None and r["funding"] < 0 else 1
-        alerts(rows, tg)
         STATE.update(rows=rows, scanned=len(uni), updated=datetime.now(timezone.utc).isoformat(timespec="seconds"), error=None)
     except Exception as e:
         STATE["error"] = str(e)
     finally:
         STATE["scanning"] = False
 
-def start(get, tg, every_s, exclude=()):
+def start(get, every_s, exclude=()):
     def loop():
         while True:
-            scan(get, tg, exclude); time.sleep(every_s)
+            scan(get, exclude); time.sleep(every_s)
     threading.Thread(target=loop, daemon=True).start()

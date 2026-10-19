@@ -25,7 +25,8 @@ def build_engine(a, s, md: MarketData | None = None, venue: str | None = None) -
     elif venue == "bybit-demo":
         from .live import BybitDemoBroker
         broker = BybitDemoBroker(s, armed=True)
-    eng = Engine(s, st, md.m15, md.h4, broker=broker, funding=md.funding)
+    from .notify import from_env
+    eng = Engine(s, st, md.m15, md.h4, broker=broker, funding=md.funding, notify=from_env())
     if s.orchestrator_allowed and (getattr(a, "orchestrator", False) or os.getenv("ORCHESTRATOR_ENABLED", "").lower() == "yes"):
         from ..fundamentals import FundamentalsService
         from ..orchestrator import Orchestrator, make_reviewer, portfolio_state

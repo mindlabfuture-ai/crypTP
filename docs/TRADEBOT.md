@@ -80,7 +80,10 @@ shorts about +0.41R (+0.48R / +0.35R on the two halves, +0.61R in down markets),
   Run it in TRADER's process with `TRADEBOT_ALSO=strategy-a.yaml,strategy-ab.yaml` (comma separated). Dashboard: `https://<tradebot domain>/strategy-ab/?token=<TRADEBOT_TOKEN>` (JSON `/strategy-ab/api/trades`).
 - **Reporting:** the instance's page has its own risk limits, FINANCER section (ledger in its own state dir), and a **Strategy AB report** table that splits closed trades by side and, for longs, by funding sign at entry (avg R, total R, R after sizing). `ab_trades.csv` in the state directory holds the raw rows; `status.json` carries them under `ab`.
 - **Entry timing:** an order is only placed when the arming 4H candle closed within `ab.grace_minutes` (30), so a restart never back-fills old zones. Fills, stops and targets are simulated on 15m candles with the same rules as the other strategies (stop first on a shared candle, limit fills pay no slippage).
-- **Crossboard:** the `/ab` tab screens the same watchlist (live limit orders with funding and size, and zones still waiting for the break); Telegram alert for each new armed order. Env `AB_TOP`, `AB_MINVOL`.
+- **Crossboard:** the `/ab` tab screens the same watchlist (live limit orders with funding and size, and zones still waiting for the break); no Telegram from the tab (the tradebot sends armed setups and entry fills). Env `AB_TOP`, `AB_MINVOL`.
 - **Stop rule:** judge it on its own report after 100 trades; halt and re-evaluate if the average is below 0R or drawdown passes 35R.
 
 - Context check (BTC trend, dominance proxy, stablecoin supply, Fear & Greed vs trade R): correlations are weak (|rho| about 0.1), so no regime filter is applied. See `strategy-a/context-correlation.md` in the project files.
+
+## Telegram
+With `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` set, the tradebot (and the Strategy A / AB instances) sends only a **watchlist** message when a setup is armed (resting entry) and an **entry** message on a paper fill. Exits, halts and errors are not sent.
