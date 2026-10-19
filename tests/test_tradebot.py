@@ -577,3 +577,32 @@ def test_scorecard_stats_and_dashboard_section(tmp_path):
     assert "Scorecard" in html
     s.scorecard = False
     assert build_dashboard(s, type("N", (), {"get": lambda self: dict(status="CLEAR", reason="", headlines=[])})())["scorecard"] is None
+
+
+def test_companion_instance_has_separate_state_and_is_served_under_its_name(tmp_path, monkeypatch):
+    import json as _json
+    import urllib.request
+    from cryptp.tradebot import cli
+    from cryptp.tradebot.status import serve
+    main = tmp_path / "main.yaml"
+    main.write_text(f"symbols: [X]\nstate_dir: {tmp_path}/data/tradebot\nledger_path: {tmp_path}/m.jsonl\nkill_file: {tmp_path}/KILL\n")
+    comp = tmp_path / "strategy-b.yaml"
+    comp.write_text("symbols: [X]\nequity: 100\nledger_in_state: true\nrisk: {fixed_notional_usd: 5.0, max_trades_per_day: 25}\n")
+    monkeypatch.setenv("TRADEBOT_STATE_DIR", str(tmp_path / "data" / "tradebot"))
+    s = load_settings(str(main))
+    a = type("A", (), {"also": [str(comp)], "venue": "paper", "orchestrator": False})()
+    extra = cli.companions(a, s, cli.MarketData(fetch=lambda coin, iv, n: candles([(1, 1, 1, 1)])))
+    assert [n for n, _ in extra] == ["strategy-b"]
+    e = extra[0][1]
+    assert e.s.state_dir == str(tmp_path / "data" / "strategy-b") and e.st.equity == 100 and e.broker.live is False
+    assert e.st.dir != State.load(s.state_dir, 1000.0).dir
+    (e.st.dir / "status.json").write_text(_json.dumps({"companion": True}))
+    (tmp_path / "data" / "tradebot").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "data" / "tradebot" / "status.json").write_text(_json.dumps({"companion": False}))
+    srv = serve(tmp_path / "data" / "tradebot" / "status.json", 0, "", None, {"strategy-b": (e.st.dir / "status.json", None)})
+    try:
+        port = srv.server_address[1]
+        get = lambda p: _json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}{p}"))
+        assert get("/api/trades") == {"companion": False} and get("/strategy-b/api/trades") == {"companion": True}
+    finally:
+        srv.shutdown()

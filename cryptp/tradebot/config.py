@@ -112,13 +112,13 @@ def _fill(obj, data: dict):
         raise ValueError(f"unknown setting(s) {sorted(unknown)} in {type(obj).__name__}")
 
 
-def load_settings(path: str | None = None) -> Settings:
+def load_settings(path: str | None = None, env_state_dir: bool = True) -> Settings:
     s = Settings()
     p = Path(path or "tradebot.yaml")
     if p.exists():
         _fill(s, yaml.safe_load(p.read_text()) or {})
     elif path:
         raise FileNotFoundError(path)
-    if os.getenv("TRADEBOT_STATE_DIR"):               # a mounted volume on Railway
+    if env_state_dir and os.getenv("TRADEBOT_STATE_DIR"):               # a mounted volume on Railway
         s.state_dir = os.environ["TRADEBOT_STATE_DIR"]
     return s

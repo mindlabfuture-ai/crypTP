@@ -12,9 +12,17 @@ class MarketData:
     def __init__(self, bars15: int = 4000, bars4h: int = 1500, fetch=fetch_mexc):
         self.bars15, self.bars4h, self._fetch = bars15, bars4h, fetch
         self._c4: dict[str, tuple[float, pd.DataFrame]] = {}
+        self._c15: dict[str, tuple[float, pd.DataFrame]] = {}
 
     def m15(self, coin: str) -> pd.DataFrame:
-        return self._fetch(coin, "Min15", self.bars15)
+        """Cached until the next 15m candle can have closed, so engines sharing this object (the main agent and a companion instance) fetch once per bar."""
+        now = time.time()
+        hit = self._c15.get(coin)
+        if hit and now < hit[0]:
+            return hit[1]
+        df = self._fetch(coin, "Min15", self.bars15)
+        self._c15[coin] = ((int(now // 900) + 1) * 900 + 5, df)
+        return df
 
     def h4(self, coin: str) -> pd.DataFrame:
         """Cached until the next 4H candle can have closed."""
