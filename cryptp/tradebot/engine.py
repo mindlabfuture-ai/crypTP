@@ -272,56 +272,67 @@ class Engine:
         return True
 
     def _try_ab(self, coin: str, m15: pd.DataFrame, h4: pd.DataFrame, now: datetime) -> bool:
-        """Strategy AB: a live limit order at the demand-zone midpoint, placed once when the arming 4H candle has just closed. Size is doubled when funding is negative."""
+        """Strategy AB: a live limit order at the zone midpoint (demand zone long, supply zone short), placed once when the arming 4H candle has just closed.
+        Longs are sized up when funding is negative (a long-only rule)."""
         a = self.s.ab
         params = AbParams(nmaj=a.nmaj, valid=a.valid_bars, min_rr=a.min_rr, buf_atr=a.buf_atr)
-        for z in ab_orders(h4, params):
-            key = f"ab:{coin}:{z.key}"
-            if key in self.st.seen:
+        for side in (1, -1):
+            if (side > 0 and not a.allow_long) or (side < 0 and not a.allow_short):
                 continue
-            self.st.seen.append(key)
-            self.st.seen = self.st.seen[-2000:]
-            if now - z.arm_close.to_pydatetime() > timedelta(minutes=a.grace_minutes):
-                self._say(f"{coin}: AB zone armed at {z.arm_close:%m-%d %H:%M}, too long ago to place a resting order, skipped")
-                continue
-            if self._day_cap(coin, "AB setup"):
-                return False
-            f = None
-            if a.funding_boost and self.funding:
-                try:
-                    f = self.funding(coin)
-                except Exception:
-                    f = None
-            mult = a.funding_mult if f is not None and f < 0 else 1.0
-            risk_pct = self.s.risk.ab_risk_pct * mult
-            qty, why = self.risk.approve(self.st, coin, risk_pct, z.limit, z.stop)
-            if qty <= 0:
-                self._say(f"{coin}: AB setup blocked ({why})")
-                return False
-            risk_pct = self._fixed_risk_pct(risk_pct, qty, z.limit, z.stop)
-            fnote = "funding unknown" if f is None else f"funding {f * 100:+.4f}% -> {mult:g}x"
-            review = self._review(make_setup(key, AB, coin, 1, z.limit, z.stop, [z.target], risk_pct, qty * z.limit,
-                                             "4H FVG demand zone, structure break above the prior swing high, limit at the zone midpoint; " + fnote,
-                                             levels=[z.limit], funding=f))
-            if review is None:
-                return False
-            risk_pct = float(review["risk_pct"])
-            qty, why = self.risk.approve(self.st, coin, risk_pct, z.limit, z.stop)
-            if qty <= 0:
-                self._say(f"{coin}: AB setup blocked ({why})")
-                return False
-            risk_pct = self._fixed_risk_pct(risk_pct, qty, z.limit, z.stop)
-            pos = Pos(id=key, strategy=AB, coin=coin, side=1, status=PENDING, created=now.isoformat(timespec="seconds"), stop=z.stop, rr=z.rr,
-                      risk_usd=self.st.equity * risk_pct / 100, qty=qty, risk_pct=risk_pct, ref_price=z.limit, levels=[z.limit], weights=[1.0], filled=[False],
-                      far_edge=z.zone_lo, valid_until=z.expires.isoformat(), cap_bars=a.cap_bars * 16, last_ts=(z.arm_close - BAR).isoformat(),
-                      fixed_target=z.target, size_mult=mult, funding=f, note=fnote)
-            self.st.positions.append(pos)
-            self.st.day_entries += 1
-            self._say(f"{coin}: AB LONG placed limit {z.limit:.6g} stop {z.stop:.6g} target {z.target:.6g} (R:R {z.rr:.1f}) qty {qty:.6g} risk {risk_pct:.2f}% ({fnote}), valid until {z.expires:%m-%d %H:%M}")
-            self.broker.on_new(pos)
-            for line in advance(pos, m15, self.s.costs):
-                self._say(line)
-            if pos.status == OPEN:
-                self.broker.on_update(pos)
-            return True
+            for z in ab_orders(h4, params, side):
+                if self._place_ab(coin, m15, z, now):
+                    return True
         return False
+
+    def _place_ab(self, coin: str, m15: pd.DataFrame, z, now: datetime) -> bool:
+        a, side = self.s.ab, z.side
+        word = "LONG" if side > 0 else "SHORT"
+        key = f"ab:{coin}:{z.key}" if side > 0 else f"ab:{coin}:S{z.key}"
+        if key in self.st.seen:
+            return False
+        self.st.seen.append(key)
+        self.st.seen = self.st.seen[-2000:]
+        if now - z.arm_close.to_pydatetime() > timedelta(minutes=a.grace_minutes):
+            self._say(f"{coin}: AB {word} zone armed at {z.arm_close:%m-%d %H:%M}, too long ago to place a resting order, skipped")
+            return False
+        if self._day_cap(coin, "AB setup"):
+            return False
+        f = None
+        if side > 0 and a.funding_boost and self.funding:
+            try:
+                f = self.funding(coin)
+            except Exception:
+                f = None
+        mult = a.funding_mult if f is not None and f < 0 else 1.0
+        risk_pct = self.s.risk.ab_risk_pct * mult
+        qty, why = self.risk.approve(self.st, coin, risk_pct, z.limit, z.stop)
+        if qty <= 0:
+            self._say(f"{coin}: AB setup blocked ({why})")
+            return False
+        risk_pct = self._fixed_risk_pct(risk_pct, qty, z.limit, z.stop)
+        fnote = "short: no funding rule" if side < 0 else "funding unknown" if f is None else f"funding {f * 100:+.4f}% -> {mult:g}x"
+        review = self._review(make_setup(key, AB, coin, side, z.limit, z.stop, [z.target], risk_pct, qty * z.limit,
+                                         f"4H FVG {'demand' if side > 0 else 'supply'} zone, structure break, limit at the zone midpoint; " + fnote,
+                                         levels=[z.limit], funding=f))
+        if review is None:
+            return False
+        risk_pct = float(review["risk_pct"])
+        qty, why = self.risk.approve(self.st, coin, risk_pct, z.limit, z.stop)
+        if qty <= 0:
+            self._say(f"{coin}: AB setup blocked ({why})")
+            return False
+        risk_pct = self._fixed_risk_pct(risk_pct, qty, z.limit, z.stop)
+        far = z.zone_lo if side > 0 else z.zone_hi
+        pos = Pos(id=key, strategy=AB, coin=coin, side=side, status=PENDING, created=now.isoformat(timespec="seconds"), stop=z.stop, rr=z.rr,
+                  risk_usd=self.st.equity * risk_pct / 100, qty=qty, risk_pct=risk_pct, ref_price=z.limit, levels=[z.limit], weights=[1.0], filled=[False],
+                  far_edge=far, valid_until=z.expires.isoformat(), cap_bars=a.cap_bars * 16, last_ts=(z.arm_close - BAR).isoformat(),
+                  fixed_target=z.target, size_mult=mult, funding=f, note=fnote)
+        self.st.positions.append(pos)
+        self.st.day_entries += 1
+        self._say(f"{coin}: AB {word} placed limit {z.limit:.6g} stop {z.stop:.6g} target {z.target:.6g} (R:R {z.rr:.1f}) qty {qty:.6g} risk {risk_pct:.2f}% ({fnote}), valid until {z.expires:%m-%d %H:%M}")
+        self.broker.on_new(pos)
+        for line in advance(pos, m15, self.s.costs):
+            self._say(line)
+        if pos.status == OPEN:
+            self.broker.on_update(pos)
+        return True

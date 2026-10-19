@@ -1,8 +1,8 @@
-"""Strategy AB tab for crossboard (4H, long only; universe: top AB_TOP perps by volume, the same watchlist rule as the other tabs; the 25 backtest coins are marked).
+"""Strategy AB tab for crossboard (4H, long and short; universe: top AB_TOP perps by volume, the same watchlist rule as the other tabs; the 25 backtest coins are marked).
 Rule (cryptp/ab.py, vendored here as abcore.py): demand zone = candle of a confirmed 5/5 swing low with a bullish FVG within 3 bars; armed when a 4H close breaks above the last swing
 high before that low ("need to break"); limit buy at the zone midpoint for 20 bars; stop below the zone low (0.1 ATR); target the nearest earlier swing high at least 2.5R away.
-Sizing hint: 2x when the current funding rate is negative. Backtest (25 coins, about one year, fees and slippage included): about +0.34R per trade at the midpoint limit,
-+0.34R with negative funding vs +0.03R otherwise, 32-35% win rate, in-sample: a paper-trade candidate, not a proven edge. Screening aid only; no orders are placed."""
+Shorts are the mirror (supply zone, break below the last swing low, limit sell, target the earlier swing low). Sizing hint: longs 2x when the current funding rate is negative (long-only rule). Backtest (25 coins, about one year, fees and slippage included): longs about +0.34R per trade at the midpoint limit
+(+0.34R with negative funding vs +0.03R otherwise), shorts about +0.41R, 32-35% win rate, in-sample: a paper-trade candidate, not a proven edge. Screening aid only; no orders are placed."""
 import os, threading, time
 from datetime import datetime, timezone
 import pandas as pd
@@ -23,12 +23,13 @@ def klines(get, sym):
 def analyze(sym, df, vol=None, params=None):
     """One row per live zone: an armed limit order (ORDER) or a zone waiting for the structure break (WAITING)."""
     coin = sym.replace("_USDT", ""); px_ = float(df["close"].iloc[-1]); rows = []
-    for z in abcore.ab_zones(df, params):
+    zones = [z for side in (1, -1) for z in abcore.ab_zones(df, params, side)]
+    for z in zones:
         if z.state == "armed" and z.target is None:
             continue
-        rows.append(dict(symbol=coin, tested=coin in COINS, vol24_m=None if vol is None else round(vol / 1e6, 1), price=px_, state="ORDER" if z.state == "armed" else "WAITING",
+        rows.append(dict(symbol=coin, side="long" if z.side > 0 else "short", tested=coin in COINS, vol24_m=None if vol is None else round(vol / 1e6, 1), price=px_, state="ORDER" if z.state == "armed" else "WAITING",
                          key=z.key, limit=z.limit, stop=z.stop, target=z.target, rr=None if z.rr is None else round(z.rr, 2), break_level=z.break_level,
-                         zone_lo=z.zone_lo, zone_hi=z.zone_hi, dist_to_limit_pct=round((z.limit - px_) / px_ * 100, 2), risk_pct=round((z.limit - z.stop) / z.limit * 100, 2),
+                         zone_lo=z.zone_lo, zone_hi=z.zone_hi, dist_to_limit_pct=round((z.limit - px_) / px_ * 100, 2), risk_pct=round(abs(z.limit - z.stop) / z.limit * 100, 2),
                          bars_left=z.bars_left, arm_t=None if z.arm_close is None else int(z.arm_close.timestamp()), funding=None, size=None))
     return rows
 
@@ -45,14 +46,14 @@ def universe(get, exclude=()):
 
 def alerts(rows, tg):
     global FIRST
-    new = [r for r in rows if r["state"] == "ORDER" and ("ab", r["symbol"], r["key"]) not in SEEN]
+    new = [r for r in rows if r["state"] == "ORDER" and ("ab", r["symbol"], r["side"], r["key"]) not in SEEN]
     for r in rows:
-        if r["state"] == "ORDER": SEEN.add(("ab", r["symbol"], r["key"]))
+        if r["state"] == "ORDER": SEEN.add(("ab", r["symbol"], r["side"], r["key"]))
     if FIRST: FIRST = False; return
     for r in new:
-        f = r["funding"]; fx = "funding unknown" if f is None else f"funding {f * 100:+.4f}% -> size {r['size']}x"
-        tg(f"STRATEGY AB LONG ORDER {r['symbol']} (4H close){'' if r['tested'] else ' - NOT in the backtest'}\nBuy limit {px(r['limit'])} (zone midpoint), valid {r['bars_left']} more 4H bars\n"
-           f"Stop {px(r['stop'])} ({r['risk_pct']}% below)\nTarget {px(r['target'])} (R:R {r['rr']})\n{fx}\nPaper-trade candidate only. Check the chart first.\n"
+        f = r["funding"]; fx = "short: no funding rule" if r["side"] == "short" else "funding unknown" if f is None else f"funding {f * 100:+.4f}% -> size {r['size']}x"
+        tg(f"STRATEGY AB {r['side'].upper()} ORDER {r['symbol']} (4H close){'' if r['tested'] else ' - NOT in the backtest'}\n{'Buy' if r['side'] == 'long' else 'Sell'} limit {px(r['limit'])} (zone midpoint), valid {r['bars_left']} more 4H bars\n"
+           f"Stop {px(r['stop'])} ({r['risk_pct']}% {'below' if r['side'] == 'long' else 'above'})\nTarget {px(r['target'])} (R:R {r['rr']})\n{fx}\nPaper-trade candidate only. Check the chart first.\n"
            f"https://www.tradingview.com/chart/?symbol=MEXC:{r['symbol']}USDT.P")
         time.sleep(0.4)
 
@@ -67,7 +68,7 @@ def scan(get, tg, exclude=()):
             if len(df) >= 300: rows += analyze(sym, df, vol)
         for r in rows:
             if r["state"] == "ORDER":                       # funding only for live orders, to keep the scan light
-                r["funding"] = funding(get, r["symbol"] + "_USDT"); r["size"] = 2 if r["funding"] is not None and r["funding"] < 0 else 1
+                r["funding"] = funding(get, r["symbol"] + "_USDT"); r["size"] = 2 if r["side"] == "long" and r["funding"] is not None and r["funding"] < 0 else 1
         alerts(rows, tg)
         STATE.update(rows=rows, scanned=len(uni), updated=datetime.now(timezone.utc).isoformat(timespec="seconds"), error=None)
     except Exception as e:

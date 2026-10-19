@@ -269,14 +269,15 @@ def render(d: dict, now: str = "") -> str:
         b.append("</table></div>")
         ab = st.get("ab")
         if lim.get("ab_enabled") and ab:
-            b.append("<h2>Strategy AB report</h2><div class=wrap><table><tr><th>Funding at entry</th><th>Trades</th><th>Win</th><th>Avg R</th><th>Total R</th><th>R after sizing</th></tr>")
-            for label, k in ((f"negative (x{lim.get('ab_funding_mult', 1):g})", "funding_negative"), ("zero or positive (x1)", "funding_other"), ("unknown (x1)", "funding_unknown"), ("all", "all")):
+            b.append("<h2>Strategy AB report</h2><div class=wrap><table><tr><th>Side / funding at entry (longs)</th><th>Trades</th><th>Win</th><th>Avg R</th><th>Total R</th><th>R after sizing</th></tr>")
+            for label, k in (("long", "long"), (f"long, funding negative (x{lim.get('ab_funding_mult', 1):g})", "funding_negative"), ("long, funding zero or positive (x1)", "funding_other"),
+                             ("long, funding unknown (x1)", "funding_unknown"), ("short", "short"), ("all", "all")):
                 a = ab[k]
-                if k == "funding_unknown" and not a["trades"]:
+                if k in ("funding_unknown", "short") and not a["trades"]:
                     continue
                 b.append(f"<tr><td>{label}</td><td>{a['trades']}</td><td>{_n(a['win_pct'], '{:.0f}%')}</td><td class='{_cls(a['avg_r'])}'>{_n(a['avg_r'], '{:+.2f}')}</td>"
                          f"<td class='{_cls(a['total_r'])}'>{_n(a['total_r'], '{:+.1f}')}</td><td class='{_cls(a['sized_r'])}'>{_n(a['sized_r'], '{:+.1f}')}</td></tr>")
-            b.append("</table></div><div class=sub>Backtest: negative funding about +0.34R per trade, otherwise about +0.03R. Judge this instance on these rows after 100 trades.</div>")
+            b.append("</table></div><div class=sub>Backtest: longs +0.34R per trade with negative funding, +0.03R otherwise; shorts about +0.41R either way (best in down markets). Judge this instance on these rows after 100 trades.</div>")
         b.append("<h2>Trader: closed trades (last 30)</h2><div class=wrap><table><tr><th>Closed</th><th>Strategy</th><th>Coin</th><th>Side</th><th>Entry</th><th>Exit</th><th>Why</th><th>PnL</th><th>R</th></tr>")
         for t in st["recent"]:
             b.append(f"<tr><td>{e(str(t.get('closed_at', ''))[:16].replace('T', ' '))}</td><td>{e(t.get('strategy', ''))}</td><td>{e(t.get('coin', ''))}</td><td>{e(t.get('side', ''))}</td>"
@@ -289,8 +290,8 @@ def render(d: dict, now: str = "") -> str:
         if wl:
             b.append(f"<h2>Watchlist ({len(wl)} coins scanned every 15 min)</h2><div class='sub chips'>" + "".join(f"<span>{e(c)}</span>" for c in wl) + "</div>")
     only_ab = lim.get("ab_enabled") and not lim["swing_enabled"] and not lim["ladder_enabled"]
-    basis = ("Backtest basis: Strategy AB, 25 coins, about one year, fees and slippage included: about +0.34R per trade with the midpoint limit; negative funding at entry +0.34R vs +0.03R otherwise "
-             "(in sample, a paper-trade candidate). Not advice." if only_ab else
+    basis = ("Backtest basis: Strategy AB, 25 coins, about one year, fees and slippage included, in sample: longs about +0.34R per trade at the midpoint limit (negative funding +0.34R vs +0.03R otherwise), "
+             "shorts about +0.41R. A paper-trade candidate, not a proven edge. Not advice." if only_ab else
              "Backtest basis: swing +0.29R per trade over 4 years, ladder about +0.43R from one year (an upper estimate). Not advice.")
     b.append(f"<p class=sub>{basis}</p></main></body></html>")
     return "".join(b)

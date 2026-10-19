@@ -1,11 +1,12 @@
-"""Strategy AB: 4H long, FVG demand zone + "need to break" structure break, limit entry at the zone midpoint.
+"""Strategy AB: 4H FVG demand zone (long) / supply zone (short) + "need to break" structure break, limit entry at the zone midpoint.
 
 Derived from the RoadToMillions Zigzag+SnD screenshots; backtest in the project files (rtm-zigzag-snd/results.md). On CLOSED 4H candles:
   zone    the candle of a confirmed swing low (5 bars each side) with a bullish FVG (candle k high < candle k+2 low) within 3 bars of it; dies when a close is below its low
   armed   a close above the last confirmed swing high that came before the zone's low ("need to break"); a zone not armed within 150 bars dies
   order   limit buy at the zone midpoint, valid `valid` bars after arming (the bar after arming is the first that can fill); stop = zone low - buf_atr * ATR(14) of the arming bar;
           target = nearest earlier swing high at least min_rr away (no such high: no order)
-Sizing by funding is the caller's job (Engine). Pure functions on a DataFrame with columns ts (candle OPEN, UTC), open, high, low, close; closed candles only.
+Shorts are the exact mirror (the same rules on the price-inverted series: supply zone at a swing high with a bearish FVG, armed by a close below the prior swing low, limit sell at the midpoint,
+  stop above the zone, target the nearest earlier swing low). Sizing by funding is the caller's job (Engine; the funding boost is long only: it did not help shorts in the backtest). Pure functions on a DataFrame with columns ts (candle OPEN, UTC), open, high, low, close; closed candles only.
 crossboard/abcore.py is a vendored copy of this file (a test fails if they differ): copy it over after any change.
 """
 from __future__ import annotations
@@ -30,15 +31,16 @@ class AbParams:
 
 @dataclass
 class AbZone:
-    key: str                 # zone candle open time (unix s): one setup per zone
+    key: str                 # zone candle open time (unix s): one setup per zone and side
+    side: int                # +1 long (demand zone), -1 short (supply zone)
     state: str               # "armed" (limit order live) | "waiting" (zone valid, structure not yet broken)
-    zone_lo: float
+    zone_lo: float          # lower edge of the zone in real prices
     zone_hi: float
     limit: float             # zone midpoint
     stop: float
-    target: float | None     # None when no earlier swing high is >= min_rr away
+    target: float | None     # None when no earlier swing extreme is >= min_rr away
     rr: float | None
-    break_level: float       # a 4H close above this arms the zone
+    break_level: float       # a 4H close above (long) / below (short) this arms the zone
     zone_ts: pd.Timestamp    # open time of the zone candle
     arm_close: pd.Timestamp | None   # close time of the arming candle (armed only)
     expires: pd.Timestamp | None     # last 4H close at which the order is still valid (armed only)
@@ -57,9 +59,22 @@ def _pivots(h: np.ndarray, l: np.ndarray, n: int):
     return ph, pl
 
 
-def ab_zones(h4: pd.DataFrame, p: AbParams | None = None) -> list[AbZone]:
-    """Live zones on the last closed 4H candle: orders (state armed, not yet touched) and zones waiting for the structure break."""
-    p = p or AbParams()
+def ab_zones(h4: pd.DataFrame, p: AbParams | None = None, side: int = 1) -> list[AbZone]:
+    """Live zones on the last closed 4H candle: orders (state armed, not yet touched) and zones waiting for the structure break. side=-1 mirrors every rule for shorts."""
+    if side >= 0:
+        return _zones(h4, p or AbParams(), 1)
+    inv = h4.copy()
+    inv["open"], inv["high"], inv["low"], inv["close"] = -h4["open"], -h4["low"], -h4["high"], -h4["close"]
+    out = []
+    for z in _zones(inv, p or AbParams(), -1):
+        z.zone_lo, z.zone_hi = -z.zone_hi, -z.zone_lo
+        z.limit, z.stop, z.break_level = -z.limit, -z.stop, -z.break_level
+        z.target = None if z.target is None else -z.target
+        out.append(z)
+    return out
+
+
+def _zones(h4: pd.DataFrame, p: AbParams, side: int) -> list[AbZone]:
     d = h4.tail(p.history).reset_index(drop=True)
     N = len(d)
     if N < 60:
@@ -109,13 +124,13 @@ def ab_zones(h4: pd.DataFrame, p: AbParams | None = None) -> list[AbZone]:
         armed = z["state"] == "armed"
         ts = pd.Timestamp(d["ts"].iloc[z["q"]])
         arm_close = pd.Timestamp(d["ts"].iloc[z["arm"]]) + BAR4H if armed else None
-        out.append(AbZone(key=str(int(ts.timestamp())), state="armed" if armed else "waiting", zone_lo=float(z["lo"]), zone_hi=float(z["hi"]), limit=float(lim),
+        out.append(AbZone(key=str(int(ts.timestamp())), side=side, state="armed" if armed else "waiting", zone_lo=float(z["lo"]), zone_hi=float(z["hi"]), limit=float(lim),
                           stop=float(stop), target=None if tp is None else float(tp), rr=None if tp is None else float((tp - lim) / risk), break_level=float(z["brk"]),
                           zone_ts=ts, arm_close=arm_close, expires=arm_close + p.valid * BAR4H if armed else None,
                           bars_left=(p.valid - (N - 1 - z["arm"])) if armed else None))
     return out
 
 
-def ab_orders(h4: pd.DataFrame, p: AbParams | None = None) -> list[AbZone]:
+def ab_orders(h4: pd.DataFrame, p: AbParams | None = None, side: int = 1) -> list[AbZone]:
     """Armed zones that can actually be traded: a limit order is live and a target at least min_rr away exists."""
-    return [z for z in ab_zones(h4, p) if z.state == "armed" and z.target is not None]
+    return [z for z in ab_zones(h4, p, side) if z.state == "armed" and z.target is not None]

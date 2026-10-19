@@ -60,12 +60,14 @@ class Ladder:
 class Ab:
     """Strategy AB (cryptp/ab.py): 4H FVG demand zone + structure break, limit at the zone midpoint. Off by default; run it as its own instance (strategy-ab.yaml)."""
     enabled: bool = False
+    allow_long: bool = True
+    allow_short: bool = True              # the short mirror (backtest: +0.41R per trade, best in down markets)
     nmaj: int = 5
     valid_bars: int = 20                  # 4H bars the limit order stays valid after arming
     cap_bars: int = 100                   # 4H bars a filled trade may stay open
     min_rr: float = 2.5
     buf_atr: float = 0.1
-    funding_boost: bool = True            # size x funding_mult when the current funding rate is negative (backtest: this is where the edge is)
+    funding_boost: bool = True            # LONGS only: size x funding_mult when the current funding rate is negative (backtest: this is where the long edge is)
     funding_mult: float = 2.0
     grace_minutes: int = 30               # an order is only placed if the arming 4H candle closed this recently
 

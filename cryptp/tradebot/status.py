@@ -18,7 +18,7 @@ STRAT = {"swing": "Trend Pullback Swing", "ladder": "Sweep Reversal Ladder", "ab
 
 
 def ab_report(f: Path) -> dict | None:
-    """Strategy AB reporting: closed trades, R per unit of risk and R after the funding sizing rule, split by the funding sign at entry."""
+    """Strategy AB reporting: closed trades, R per unit of risk and R after the funding sizing rule; split by side, and longs by the funding sign at entry."""
     if not f.exists():
         return None
     rows = list(csv.DictReader(f.open()))
@@ -26,10 +26,12 @@ def ab_report(f: Path) -> dict | None:
         r = [float(x["r"]) for x in rs]
         return dict(trades=len(r), win_pct=round(100 * sum(v > 0 for v in r) / len(r), 1) if r else None, avg_r=round(sum(r) / len(r), 3) if r else None,
                     total_r=round(sum(r), 2), sized_r=round(sum(float(x["r"]) * float(x["size_mult"]) for x in rs), 2))
-    neg = [x for x in rows if x["funding"] != "" and float(x["funding"]) < 0]
-    other = [x for x in rows if x["funding"] != "" and float(x["funding"]) >= 0]
-    unknown = [x for x in rows if x["funding"] == ""]
-    return dict(all=agg(rows), funding_negative=agg(neg), funding_other=agg(other), funding_unknown=agg(unknown),
+    longs = [x for x in rows if x["side"] == "long"]
+    neg = [x for x in longs if x["funding"] != "" and float(x["funding"]) < 0]
+    other = [x for x in longs if x["funding"] != "" and float(x["funding"]) >= 0]
+    unknown = [x for x in longs if x["funding"] == ""]
+    return dict(all=agg(rows), long=agg(longs), short=agg([x for x in rows if x["side"] == "short"]),
+                funding_negative=agg(neg), funding_other=agg(other), funding_unknown=agg(unknown),
                 recent=rows[-20:][::-1])
 
 

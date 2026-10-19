@@ -170,3 +170,57 @@ def test_crossboard_ab_rows():
     rows = tab.analyze("TEST_USDT", d, 5e6)
     orders = [r for r in rows if r["state"] == "ORDER"]
     assert orders and orders[0]["target"] == 110.0 and orders[0]["limit"] > orders[0]["stop"] and orders[0]["rr"] > 2.5
+
+
+def mirrored(d):
+    """The same series with every price inverted around 200, so the long setup becomes a short setup with identical geometry."""
+    m = d.copy()
+    m["open"], m["high"], m["low"], m["close"] = 200 - d["open"], 200 - d["low"], 200 - d["high"], 200 - d["close"]
+    return m
+
+
+def test_short_zones_are_the_exact_mirror_of_the_long_ones():
+    d = h4_series()
+    long = next(z for z in ab.ab_zones(d) if z.state == "armed")
+    m = mirrored(d)
+    short = next(z for z in ab.ab_zones(m, side=-1) if z.state == "armed")
+    assert short.side == -1 and long.side == 1
+    assert abs(short.limit - (200 - long.limit)) < 1e-9 and abs(short.stop - (200 - long.stop)) < 1e-9 and abs(short.target - (200 - long.target)) < 1e-9
+    assert short.zone_lo < short.zone_hi and abs(short.zone_lo - (200 - long.zone_hi)) < 1e-9 and short.stop > short.zone_hi and short.target < short.limit
+    assert abs(short.rr - long.rr) < 1e-9
+    assert not [z for z in ab.ab_zones(m, side=1) if z.state == "armed"]            # the mirrored series has no long order
+
+
+def test_sim_short_ab_fills_on_a_high_and_hits_the_fixed_low_target():
+    t0 = pd.Timestamp("2026-08-01", tz="UTC")
+    pos = Pos(id="ab:X:S1", strategy=AB, coin="X", side=-1, status=PENDING, created="", stop=111.0, rr=20.0, risk_usd=2.0, qty=2.0, risk_pct=0.25, ref_price=110.0, levels=[110.0],
+              weights=[1.0], filled=[False], far_edge=112.0, valid_until=(t0 + 20 * T4).isoformat(), cap_bars=1600, last_ts=(t0 - BAR).isoformat(), fixed_target=90.0)
+    advance(pos, _m15([(105, 106, 104, 105), (105, 110.5, 104, 109), (109, 109.5, 89, 90)], t0), NOCOST)
+    assert pos.status == CLOSED and pos.exit_reason == "target" and pos.entry == 110.0 and abs(pos.r - 20.0) < 1e-9
+
+
+def test_engine_places_a_short_without_the_funding_boost_and_the_report_splits_sides(tmp_path):
+    d = mirrored(h4_series())
+    z = next(x for x in ab.ab_zones(d, side=-1) if x.state == "armed")
+    now = z.arm_close.to_pydatetime() + pd.Timedelta(minutes=2)
+    e = make_engine(tmp_path, d, _m15([(z.limit - 20, z.limit - 19, z.limit - 21, z.limit - 20)] * 2, z.arm_close), -0.0005)     # negative funding must not size a short up
+    e.cycle(now)
+    pos = [p for p in e.st.positions if p.strategy == AB]
+    assert len(pos) == 1 and pos[0].side == -1 and pos[0].size_mult == 1.0 and abs(pos[0].risk_pct - 0.25) < 1e-9
+    assert pos[0].stop > pos[0].ref_price > pos[0].fixed_target and pos[0].far_edge == z.zone_hi
+    e.cycle(now)
+    assert len([p for p in e.st.positions if p.strategy == AB]) == 1
+    path = [(z.limit - 20, z.limit - 19, z.limit - 21, z.limit - 20)] * 2 + [(z.limit - 1, z.limit + 0.1, z.limit - 1, z.limit - 1), (z.limit - 1, z.limit, z.target - 1, z.target)]
+    e.fetch15 = lambda coin: _m15(path, z.arm_close)
+    e.cycle(now + pd.Timedelta(minutes=15))
+    rep = json.loads((tmp_path / "status.json").read_text())["ab"]
+    assert rep["short"]["trades"] == 1 and rep["long"]["trades"] == 0 and rep["short"]["avg_r"] > 1
+    assert rep["funding_negative"]["trades"] == 0                                    # the funding split is long only
+
+
+def test_crossboard_rows_include_the_short_side():
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "crossboard"))
+    import ab as tab
+    rows = tab.analyze("TEST_USDT", mirrored(h4_series()), 5e6)
+    orders = [r for r in rows if r["state"] == "ORDER"]
+    assert orders and orders[0]["side"] == "short" and orders[0]["stop"] > orders[0]["limit"] > orders[0]["target"] and orders[0]["risk_pct"] > 0

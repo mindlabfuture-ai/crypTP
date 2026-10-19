@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .model import CLOSED, Pos
 
-AB_COLS = ["id", "coin", "opened_at", "closed_at", "entry", "exit_price", "exit_reason", "r", "size_mult", "funding", "pnl_usd", "rr_planned"]
+AB_COLS = ["id", "coin", "side", "opened_at", "closed_at", "entry", "exit_price", "exit_reason", "r", "size_mult", "funding", "pnl_usd", "rr_planned"]
 TRADE_COLS = ["id", "strategy", "coin", "side", "opened_at", "closed_at", "entry", "exit_price", "exit_reason", "qty", "pnl_usd", "fees_usd", "r"]
 
 
@@ -74,7 +74,7 @@ class State:
                 w = csv.writer(fh)
                 if new:
                     w.writerow(AB_COLS)
-                w.writerow([p.id, p.coin, p.opened_at, p.closed_at, p.entry, p.exit_price, p.exit_reason, round(p.r or 0.0, 4), p.size_mult,
+                w.writerow([p.id, p.coin, "long" if p.side > 0 else "short", p.opened_at, p.closed_at, p.entry, p.exit_price, p.exit_reason, round(p.r or 0.0, 4), p.size_mult,
                             "" if p.funding is None else p.funding, round(p.pnl_usd, 4), round(p.rr, 2)])
 
     def log(self, msg: str) -> None:
