@@ -606,3 +606,16 @@ def test_companion_instance_has_separate_state_and_is_served_under_its_name(tmp_
         assert get("/api/trades") == {"companion": False} and get("/strategy-b/api/trades") == {"companion": True}
     finally:
         srv.shutdown()
+
+
+def test_telegram_only_for_armed_setups_and_entry_fills():
+    from cryptp.tradebot.engine import Engine
+    from cryptp.tradebot.model import AB, Pos
+    sent = []
+    e = Engine.__new__(Engine)
+    e.notify = sent.append; e.s = type("S", (), {"title": "T"})(); e.st = type("St", (), {"log": lambda self, m: None})()
+    pos = Pos(id="x", strategy=AB, coin="SOL", side=1, status="pending", created="", stop=90.0, rr=2.5, risk_usd=1, last_ts="", levels=[100.0], fixed_target=120.0)
+    e._announce_new(pos); pos.status, pos.entry = "open", 100.0; e._announce_new(pos); pos.status = "closed"; e._announce_new(pos)
+    assert len(sent) == 2 and "WATCH" in sent[0] and "ENTRY" in sent[1]
+    e.notify = lambda m: 1 / 0
+    e._tell("x")                                            # a failing send is swallowed

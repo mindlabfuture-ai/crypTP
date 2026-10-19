@@ -297,28 +297,6 @@ def cmd_journal(cfg, args):
     print(_json.dumps(rep, indent=1, default=str))
 
 
-def cmd_alerts(cfg, args):
-    """Telegram helpers: list chat ids that messaged your bot, send a test message, or run one alert check."""
-    from .alerts import AlertService, telegram_chat_ids, telegram_sender
-
-    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    if not token:
-        raise SystemExit("set TELEGRAM_BOT_TOKEN first (from @BotFather)")
-    if args.chat_ids:
-        ids = telegram_chat_ids(token)
-        print("\n".join(f"{i}  {n}" for i, n in ids) or "no chats yet: send your bot any message, then retry")
-        return
-    chat = os.environ.get("TELEGRAM_CHAT_ID", "")
-    if not chat:
-        raise SystemExit("set TELEGRAM_CHAT_ID (find it with: alerts --chat-ids)")
-    send = telegram_sender(token, chat)
-    if args.test:
-        send("crypTP test: alerts are connected.")
-        print("sent")
-    if args.tick:
-        print(AlertService(_dashboard_service(cfg), send, args.db, cfg.dashboard.near_pct).tick() or "nothing to do yet today")
-
-
 def cmd_webhook(cfg, args):
     import asyncio
 
@@ -382,28 +360,6 @@ def cmd_webhook(cfg, args):
         if task:
             task.cancel()
     app.cleanup_ctx.append(journal_loop)
-
-    tg_token, tg_chat = os.environ.get("TELEGRAM_BOT_TOKEN", ""), os.environ.get("TELEGRAM_CHAT_ID", "")
-    alerts = None
-    if tg_token and tg_chat:
-        from .alerts import AlertService, telegram_sender
-        alerts = AlertService(dash, telegram_sender(tg_token, tg_chat), os.environ.get("CRYPTP_DB") or "alerts.db",
-                              cfg.dashboard.near_pct, os.environ.get("PUBLIC_URL", ""))
-
-    async def alert_loop(_app):
-        task = None
-        if alerts is not None:
-            async def loop():
-                while True:
-                    msg = await asyncio.to_thread(alerts.tick)
-                    if msg:
-                        print(msg, flush=True)
-                    await asyncio.sleep(600)
-            task = asyncio.create_task(loop())
-        yield
-        if task:
-            task.cancel()
-    app.cleanup_ctx.append(alert_loop)
 
     async def warm(_app):                                   # build the first report in the background so page 1 is fast
         asyncio.create_task(asyncio.to_thread(dash.get))
@@ -489,11 +445,6 @@ def main():
     jn.add_argument("--note", default="")
     an = sub.add_parser("analyst", help="capital, exposure, PnL and costs from the paper ledger (read-only)")
     an.add_argument("--json", action="store_true")
-    al = sub.add_parser("alerts", help="Telegram alerts for coins near their 200-day average")
-    al.add_argument("--chat-ids", action="store_true", help="list chats that messaged your bot (to find TELEGRAM_CHAT_ID)")
-    al.add_argument("--test", action="store_true", help="send a test message")
-    al.add_argument("--tick", action="store_true", help="run today's check once")
-    al.add_argument("--db", default="alerts.db")
     oc = sub.add_parser("orchestrate", help="Opus reviews setups against news context (paper only; needs ANTHROPIC_API_KEY)")
     oc.add_argument("--setups", help="JSON file: one setup or a list")
     oc.add_argument("--smoke", action="store_true", help="send one fake paper setup (CPI in 3h) to the model to check key + model; exits 1 on failure")
@@ -502,7 +453,7 @@ def main():
     oc.add_argument("--log", default="state/orchestrator.jsonl")
     args = p.parse_args()
     cfg = load_config(args.config)
-    {"scan": cmd_scan, "analyze": cmd_analyze, "run": cmd_run, "webhook": cmd_webhook, "backtest": cmd_backtest, "popular": cmd_popular, "trend": cmd_trend, "dashboard": cmd_dashboard, "screener-d": cmd_screener_d, "fundamentals": cmd_fundamentals, "journal": cmd_journal, "alerts": cmd_alerts, "orchestrate": cmd_orchestrate, "analyst": cmd_analyst}[args.cmd](cfg, args)
+    {"scan": cmd_scan, "analyze": cmd_analyze, "run": cmd_run, "webhook": cmd_webhook, "backtest": cmd_backtest, "popular": cmd_popular, "trend": cmd_trend, "dashboard": cmd_dashboard, "screener-d": cmd_screener_d, "fundamentals": cmd_fundamentals, "journal": cmd_journal, "orchestrate": cmd_orchestrate, "analyst": cmd_analyst}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":

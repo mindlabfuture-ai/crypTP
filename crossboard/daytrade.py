@@ -14,9 +14,7 @@ BASE = "https://contract.mexc.com/api/v1/contract"
 N_DAYS, REC, RSI_HI, RSI_LO, SM, RR, CAP, NEED, FEE = 7, 6, 70, 30, 1.0, 3, 48, 2, 0.0006
 BARS = 1500; HIST = 72  # candles of history in which past signals are re-derived and paper-settled
 TOP = int(os.getenv("DAY_TOP", "60")); MINVOL = float(os.getenv("DAY_MINVOL", "5000000"))
-ALERT = os.getenv("ALERT_DAY", "1") != "0"
 STATE = {"rows": [], "recent": [], "updated": None, "scanned": 0, "error": None, "scanning": False}
-SEEN = set(); FIRST = True
 
 def rsi(c, n=14):
     d = c.diff(); u = d.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean(); w = (-d.clip(upper=0)).ewm(alpha=1 / n, adjust=False).mean()
@@ -95,20 +93,7 @@ def klines(get, sym):
 
 def px(v): return f"{v:.4g}" if v < 1 else f"{v:,.2f}" if v >= 100 else f"{v:.4f}"
 
-def alerts(rows, tg):
-    global FIRST
-    new = [r for r in rows if r["signal"] and ("day", r["symbol"], r["signal"], r["bar_t"]) not in SEEN]
-    for r in rows:
-        if r["signal"]: SEEN.add(("day", r["symbol"], r["signal"], r["bar_t"]))
-    if FIRST: FIRST = False; return
-    for r in new:
-        if not ALERT: continue
-        tg(f"DAY-TRADE {r['signal'].upper()} {r['symbol']} (1H close)\nBreak of the 7-day {'high' if r['signal'] == 'long' else 'low'} with RSI {r['rsi_1h']}/{r['rsi_4h']}/{r['rsi_1d']} (1H/4H/1D)\n"
-           f"Price {px(r['price'])}\nStop {px(r['stop'])} ({r['risk_pct']}% away)\nTarget 3R {px(r['target'])}. Close after 48h.\nEnter at the next 1H open. Check the chart first.\n"
-           f"https://www.tradingview.com/chart/?symbol=MEXC:{r['symbol']}USDT.P")
-        time.sleep(0.4)
-
-def scan(get, tg, exclude=()):
+def scan(get, exclude=()):
     STATE["scanning"] = True
     try:
         tk = [x for x in get(f"{BASE}/ticker") if x["symbol"].endswith("_USDT") and x.get("amount24", 0) >= MINVOL]
@@ -120,15 +105,15 @@ def scan(get, tg, exclude=()):
             time.sleep(0.12)
             if len(raw) >= 700:
                 r, rc = analyze(x["symbol"], x["amount24"], raw); rows.append(r); recent += rc
-        recent.sort(key=lambda r: -r["signal_t"]); alerts(rows, tg)
+        recent.sort(key=lambda r: -r["signal_t"])
         STATE.update(rows=rows, recent=recent, scanned=len(tk), updated=datetime.now(timezone.utc).isoformat(timespec="seconds"), error=None)
     except Exception as e:
         STATE["error"] = str(e)
     finally:
         STATE["scanning"] = False
 
-def start(get, tg, every_s, exclude=()):
+def start(get, every_s, exclude=()):
     def loop():
         while True:
-            scan(get, tg, exclude); time.sleep(every_s)
+            scan(get, exclude); time.sleep(every_s)
     threading.Thread(target=loop, daemon=True).start()

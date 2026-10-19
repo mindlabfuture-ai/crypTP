@@ -109,16 +109,13 @@ candidates are your paper trades; skipped ones are tracked as "shadow" trades so
   If `DASHBOARD_TOKEN` is set, it also guards the journal pages.
 - CLI: `python -m cryptp.cli journal --tick` (propose + update), `--decide ID approve|skip`, prints the report.
 
-## Telegram alerts (coins near their 200-day average)
-Once per UTC day after 00:05 (closed daily candles only), the server compares every dashboard and watchlist coin with the previous close and sends a
-Telegram message when a coin comes within `dashboard.near_pct` (3%) of its SMA-200, or flips LONG <-> FLAT. The first run sends one summary of coins
-already near the line. Not an entry signal by itself: near the line is where the filter whipsaws.
-1. In Telegram, message @BotFather, send `/newbot`, and copy the bot token.
-2. Send your new bot any message (e.g. "hi").
-3. Find your chat id: `TELEGRAM_BOT_TOKEN=... python -m cryptp.cli alerts --chat-ids`, or open
-   `https://api.telegram.org/bot<TOKEN>/getUpdates` and read `message.chat.id`.
-4. On Railway set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (optional `PUBLIC_URL` to include a link). The server enables alerts when both exist.
-   `python -m cryptp.cli alerts --test` sends a test message.
+## Telegram alerts
+The bot sends two kinds of message and nothing else (no exits, halts, scanner signals, day-trade or 200-day alerts, no heartbeat):
+- **Watchlist:** TRADER's armed setups (a resting entry waiting to fill), from the tradebot (swing, ladder, AB and the Strategy A / AB instances), plus crossboard's
+  "WATCHLIST UPDATE" for coins approaching or just past a 4H 100/200 cross.
+- **Entry:** a paper entry fill in the tradebot.
+
+Set `TELEGRAM_BOT_TOKEN` (from @BotFather) and `TELEGRAM_CHAT_ID` on each service that should alert (tradebot, Strategy A, Strategy AB, crossboard). Unset = silent.
 
 ## Not built yet
 Claude analyst layer (news/sentiment narrative; the fundamentals page only lists headlines), persistent trade log, WebSocket feeds.

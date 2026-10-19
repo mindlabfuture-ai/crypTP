@@ -8,7 +8,7 @@ Background thread scans the top perps by 24h volume every REFRESH_MIN minutes (c
   GET /screener-d  Sweep Reversal Ladder tab (candidate D, candd.py: weekly sweep + CHoCH + 15m FVG ladder, 4H bias + 200 EMA slope), JSON at /api/screener-d
   GET /trades      redirect to the tradebot worker's live monitor page (env TRADEBOT_URL, TRADEBOT_TOKEN); crossboard itself only screens
   GET /healthz     liveness
-Telegram alerts (optional): set TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID; a message is sent for each NEW signal (ALERT_ARMED=1 also alerts new armed setups; ALERT_WATCH, on by default, sends one watchlist message for tokens within WATCH_HOURS (24) of crossing or that crossed in the last day).
+Telegram alerts (optional): set TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID; the only message crossboard sends is the watchlist update (ALERT_WATCH, on by default; one message for tokens within WATCH_HOURS (24) of crossing or that crossed in the last day).
 Env: TOP (default 150), MINVOL (USDT 24h volume, default 2000000), REFRESH_MIN (15), DASHBOARD_TOKEN (optional, then ?token=... is required),
      INCLUDE_NONCRYPTO=1 to keep stock/commodity perps.
 Screening and paper-trading aid only: no orders are placed. Backtest basis: docs in the repo's grade1-strategy notes (+0.29R/trade over 4 years, 25 tokens, fees included)."""
@@ -21,7 +21,7 @@ import abcore, ab, candd, daytrade
 
 BASE = "https://contract.mexc.com/api/v1/contract"
 TOP = int(os.getenv("TOP", "150")); MINVOL = float(os.getenv("MINVOL", "2000000")); REFRESH = int(os.getenv("REFRESH_MIN", "15")) * 60
-TG_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", ""); TG_CHAT = os.getenv("TELEGRAM_CHAT_ID", ""); ALERT_ARMED = os.getenv("ALERT_ARMED") == "1"
+TG_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", ""); TG_CHAT = os.getenv("TELEGRAM_CHAT_ID", "");
 ALERT_WATCH = os.getenv("ALERT_WATCH", "1") != "0"; WATCH_HOURS = int(os.getenv("WATCH_HOURS", "24"))
 TOKEN = os.getenv("DASHBOARD_TOKEN", ""); KEEP_NONCRYPTO = os.getenv("INCLUDE_NONCRYPTO") == "1"
 XW, K, TOL, MLB, SW, BUF, RR, MINRISK = 120, 8, 0.25, 3, 5, 0.3, 5, 0.002
@@ -93,13 +93,11 @@ def tg(text):
 SEEN = set(); FIRST = True
 
 def alerts(rows):
-    """Send Telegram messages for signals (and optionally armed setups) not seen before. The first scan after a start only seeds SEEN."""
+    """Send one Telegram watchlist message for tokens newly approaching or just past a 100/200 cross. The first scan after a start only seeds SEEN."""
     global FIRST
     new = []
     for r in rows:
         keys = []
-        if r["signal"]: keys.append(("signal", r["symbol"], r["signal"], r["bar_t"]))
-        if ALERT_ARMED and r["armed"] and not r["signal"]: keys.append(("armed", r["symbol"], r["armed"], r["bar_t"] // (4 * 86400)))
         if ALERT_WATCH and r["group"] == "APPROACHING" and r["est_hours"] is not None and r["est_hours"] <= WATCH_HOURS:
             keys.append(("approach", r["symbol"], r["direction"], r["bar_t"] // (4 * 86400)))
         if ALERT_WATCH and r["group"] == "JUST CROSSED" and r["since_bars"] is not None and r["since_bars"] <= 6:
@@ -107,22 +105,13 @@ def alerts(rows):
         for k in keys:
             if k not in SEEN: SEEN.add(k); new.append((k, r))
     if FIRST: FIRST = False; return
-    watch = [(k, r) for k, r in new if k[0] in ("approach", "crossed")]; new = [(k, r) for k, r in new if k[0] not in ("approach", "crossed")]
+    watch = new
     if watch:
         lines = ["WATCHLIST UPDATE (add to your TradingView list, MEXC perps)"]
         for k, r in watch:
             what = f"~{r['est_hours']}h to cross, {r['direction']}, gap {r['gap_pct']}%" if k[0] == "approach" else f"crossed within the last day, {r['direction']}. Watch for the 20 EMA pullback"
             lines.append(f"{'APPROACHING' if k[0] == 'approach' else 'JUST CROSSED'} MEXC:{r['symbol']}USDT.P  {what}")
         tg("\n".join(lines))
-    for k, r in new:
-        link = f"https://www.tradingview.com/chart/?symbol=MEXC:{r['symbol']}USDT.P"
-        if k[0] == "signal":
-            msg = (f"{r['signal'].upper()} signal {r['symbol']} (4H close)\nPrice {px(r['price'])}\nStop / invalidation {px(r['stop'])} ({r['risk_pct']}% away)\n"
-                   f"Target 5R {px(r['target'])}\nEnter at the next 4H open. Check the chart first.\n{link}")
-        else:
-            inv = f"\nInvalidation {r.get('inval_side', '')} {px(r['inval_price'])}" if r.get("inval_price") else ""
-            msg = f"ARMED {r['armed'].upper()} {r['symbol']}: cross within 20 days and price at the 20 EMA. Waiting for the 3-candle breakout.\nPrice {px(r['price'])}{inv}\n{link}"
-        tg(msg); time.sleep(0.4)
 
 STATE = {"rows": [], "updated": None, "scanned": 0, "error": None, "scanning": False}
 
@@ -150,8 +139,8 @@ def loop():
 
 app = FastAPI(title="crossboard")
 threading.Thread(target=loop, daemon=True).start()
-daytrade.start(get, tg, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
-ab.start(get, tg, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
+daytrade.start(get, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
+ab.start(get, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
 # candidate D tab: same universe rule as the swing tab (top TOP perps by volume), 15m + 4H candles, refreshed in the background
 SCREEN_D = candd.ScreenerDService(lambda c: candd.fetch_mexc(c, "Min15", 3600), lambda c: candd.fetch_mexc(c, "Hour4", 1500),
                                   functools.partial(candd.fetch_universe, TOP, MINVOL, set() if KEEP_NONCRYPTO else candd.NONCRYPTO), REFRESH)
