@@ -337,6 +337,10 @@ class Engine:
                 f = None
         mult = a.funding_mult if f is not None and f < 0 else 1.0
         base, snote = self._ab_base_risk()
+        dial = a.long_risk_mult if side > 0 else a.short_risk_mult
+        if dial != 1.0:
+            base *= dial
+            snote += f", {'longs' if side > 0 else 'shorts'} x{dial:g}"
         risk_pct = base * mult
         qty, why = self.risk.approve(self.st, coin, risk_pct, z.limit, z.stop)
         if qty <= 0:
