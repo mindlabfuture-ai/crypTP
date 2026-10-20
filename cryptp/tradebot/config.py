@@ -69,6 +69,7 @@ class Ab:
     buf_atr: float = 0.1
     funding_boost: bool = True            # LONGS only: size x funding_mult when the current funding rate is negative (backtest: this is where the long edge is)
     funding_mult: float = 2.0
+    breakeven_r: float = 1.0              # stop to breakeven once +1R in favour, target kept (backtest: drawdown 26R -> 12R, +0.34R -> +0.40R per trade); 0 = off
     grace_minutes: int = 30               # an order is only placed if the arming 4H candle closed this recently
 
 

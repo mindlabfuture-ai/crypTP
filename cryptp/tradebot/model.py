@@ -38,6 +38,8 @@ class Pos:
     fixed_target: float | None = None
     size_mult: float = 1.0            # 2.0 when funding was negative at entry
     funding: float | None = None      # funding rate seen at entry (None = unknown)
+    be_r: float = 0.0                 # move the stop to the entry once price is +be_r R in favour (0 = off)
+    stop0: float | None = None        # the original stop, kept once the stop has moved to breakeven (R is measured against it)
     # result
     entry: float | None = None        # swing fill / ladder filled average
     opened_at: str | None = None
