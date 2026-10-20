@@ -69,6 +69,8 @@ class Ab:
     buf_atr: float = 0.1
     funding_boost: bool = True            # LONGS only: size x funding_mult when the current funding rate is negative (backtest: this is where the long edge is)
     funding_mult: float = 2.0
+    long_risk_mult: float = 1.0           # size dial: scales the risk of LONG orders (0.5 = half size, 0 = no longs); applies on top of the streak step and the funding boost
+    short_risk_mult: float = 1.0          # size dial: the same for SHORT orders
     streak_len: int = 2                   # closed AB trades in a row that change the risk
     risk_after_losses_pct: float = 0.0    # risk per trade after streak_len losses in a row (R <= 0); 0 = no change (backtest: 1% under a 2% base is the safer direction)
     risk_after_wins_pct: float = 0.0      # risk per trade after streak_len wins in a row; 0 = no change
