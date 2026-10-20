@@ -10,13 +10,13 @@ orchestrator_allowed: false
 symbols: auto
 universe: {top: 150, min_volume_usd: 2000000, refresh_minutes: 60}
 risk:
-  ab_risk_pct: 0.25          # % of equity per trade; longs doubled when funding is negative at placement (backtest: +0.34R vs +0.03R); shorts always 1x
-  max_open_positions: 12     # open + pending orders
-  max_open_risk_pct: 5.0
-  max_daily_loss_pct: 2.0
+  ab_risk_pct: 2.0           # base % of equity per trade (aggressive; backtest at 1x: +1,932%, 22% drawdown, in sample); longs doubled when funding is negative at placement; shorts always 1x
+  max_open_positions: 10     # open + pending orders
+  max_open_risk_pct: 30.0    # 10 positions x the 3% top risk step
+  max_daily_loss_pct: 10.0   # was 2.0, which one full 2% loss would hit
   max_leverage: 3.0
   max_gross_leverage: 4.0
-  max_drawdown_r: 35         # backtest peak-to-trough: longs with the 2x rule about 20R, long+short about 26R at 1x (in sample); halt past 35R
+  max_drawdown_r: 35         # backtest peak-to-trough with breakeven at +1R about 12R (26R before it, in sample); halt past 35R
 swing: {enabled: false}
 ladder: {enabled: false}
 ab:
@@ -25,4 +25,7 @@ ab:
   allow_short: true          # the mirror: supply zone, break below the last swing low, limit sell (backtest +0.41R per trade, best in down markets)
   funding_boost: true
   funding_mult: 2.0
+  streak_len: 2              # reverse streak rule: after 2 losses in a row risk drops to 1%, after 2 wins it rises to 3%, else the 2% base (backtest: +1,455%, 21.7% drawdown vs +1,932%, 22.5% flat 2%; in sample)
+  risk_after_losses_pct: 1.0
+  risk_after_wins_pct: 3.0
   breakeven_r: 1.0           # stop to breakeven once +1R in favour, target kept (backtest: drawdown ~26R -> ~12R, +0.34R -> +0.40R per trade; in sample)

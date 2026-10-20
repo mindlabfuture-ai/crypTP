@@ -69,6 +69,9 @@ class Ab:
     buf_atr: float = 0.1
     funding_boost: bool = True            # LONGS only: size x funding_mult when the current funding rate is negative (backtest: this is where the long edge is)
     funding_mult: float = 2.0
+    streak_len: int = 2                   # closed AB trades in a row that change the risk
+    risk_after_losses_pct: float = 0.0    # risk per trade after streak_len losses in a row (R <= 0); 0 = no change (backtest: 1% under a 2% base is the safer direction)
+    risk_after_wins_pct: float = 0.0      # risk per trade after streak_len wins in a row; 0 = no change
     breakeven_r: float = 1.0              # stop to breakeven once +1R in favour, target kept (backtest: drawdown 26R -> 12R, +0.34R -> +0.40R per trade); 0 = off
     grace_minutes: int = 30               # an order is only placed if the arming 4H candle closed this recently
 

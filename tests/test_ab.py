@@ -248,3 +248,43 @@ def test_breakeven_off_keeps_the_original_stop_and_the_short_mirror_works():
     assert pos.status == OPEN and pos.stop == 110.0 and pos.stop0 == 111.0
     advance(pos, _m15([(109, 110.2, 109, 110)], t0 + 3 * BAR), NOCOST)
     assert pos.status == CLOSED and pos.exit_reason == "stop" and abs(pos.r) < 1e-9
+
+
+def test_streak_risk_reverse_rule_and_it_persists(tmp_path):
+    eng = make_engine(tmp_path, h4_series(), None, -0.01)
+    eng.s.risk.ab_risk_pct = 2.0
+    eng.s.ab.risk_after_losses_pct, eng.s.ab.risk_after_wins_pct = 1.0, 3.0
+    assert eng._ab_base_risk()[0] == 2.0                                   # no history
+    eng.st.ab_results = [True, False]
+    assert eng._ab_base_risk()[0] == 2.0                                   # mixed last two
+    eng.st.ab_results = [True, False, False]
+    base, note = eng._ab_base_risk()
+    assert base == 1.0 and "2 losses" in note                              # reverse: back off after losses
+    eng.st.ab_results = [False, True, True]
+    assert eng._ab_base_risk()[0] == 3.0                                   # press after wins
+    eng.s.ab.risk_after_wins_pct = 0.0
+    assert eng._ab_base_risk()[0] == 2.0                                   # 0 = off
+    eng.st.save()
+    assert State.load(str(tmp_path), 1000.0).ab_results == [False, True, True]
+
+
+def test_record_close_keeps_only_ab_results(tmp_path):
+    st = State.load(str(tmp_path), 1000.0)
+    pos, t0 = _pos()
+    for strat, r in (("ab", 1.5), ("ab", -0.1), ("swing", 2.0)):
+        pos.strategy, pos.r, pos.pnl_usd, pos.opened_at, pos.closed_at, pos.entry, pos.exit_price = strat, r, 1.0, "", "", 1.0, 1.0
+        st.record_close(pos)
+    assert st.ab_results == [True, False]
+
+
+def test_engine_sizes_the_next_order_from_the_streak(tmp_path):
+    d = h4_series()
+    z, now = armed_now(d)
+    for k, (results, want) in enumerate([([False, False], 1.0), ([True, True], 3.0), ([True, False], 2.0)]):
+        e = make_engine(tmp_path / str(k), d, quiet_m15(d, z), 0.0001)           # funding positive: x1
+        e.s.risk.ab_risk_pct, e.s.ab.risk_after_losses_pct, e.s.ab.risk_after_wins_pct = 2.0, 1.0, 3.0
+        e.s.risk.max_open_risk_pct = 30.0
+        e.st.ab_results = results
+        e.cycle(now)
+        pos = [p for p in e.st.positions if p.strategy == AB]
+        assert len(pos) == 1 and abs(pos[0].risk_pct - want) < 0.05, (results, pos and pos[0].risk_pct)

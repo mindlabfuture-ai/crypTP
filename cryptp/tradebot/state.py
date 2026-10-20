@@ -29,6 +29,7 @@ class State:
     created: str = ""
     seen: list[str] = field(default_factory=list)
     positions: list[Pos] = field(default_factory=list)
+    ab_results: list[bool] = field(default_factory=list)   # last Strategy AB closes in order, True = win (R > 0); drives the streak risk rule
 
     @classmethod
     def load(cls, dir_: str, equity: float) -> "State":
@@ -58,6 +59,8 @@ class State:
         self.day_pnl += p.pnl_usd
         self.cum_r += p.r or 0.0
         self.peak_r = max(self.peak_r, self.cum_r)
+        if p.strategy == "ab":
+            self.ab_results = (self.ab_results + [(p.r or 0.0) > 0])[-10:]
         f = self.dir / "trades.csv"
         new = not f.exists()
         with f.open("a", newline="") as fh:
