@@ -288,3 +288,15 @@ def test_engine_sizes_the_next_order_from_the_streak(tmp_path):
         e.cycle(now)
         pos = [p for p in e.st.positions if p.strategy == AB]
         assert len(pos) == 1 and abs(pos[0].risk_pct - want) < 0.05, (results, pos and pos[0].risk_pct)
+
+
+def test_long_risk_multiplier_halves_longs_only(tmp_path):
+    d = h4_series()
+    z, now = armed_now(d)
+    for k, mult in enumerate([1.0, 0.5]):
+        e = make_engine(tmp_path / str(k), d, quiet_m15(d, z), 0.0001)           # funding positive: x1
+        e.s.risk.ab_risk_pct, e.s.ab.long_risk_mult = 2.0, mult
+        e.s.risk.max_open_risk_pct = 30.0
+        e.cycle(now)
+        pos = [p for p in e.st.positions if p.strategy == AB]
+        assert len(pos) == 1 and abs(pos[0].risk_pct - 2.0 * mult) < 0.05

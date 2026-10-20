@@ -25,6 +25,7 @@ ab:
   allow_short: true          # the mirror: supply zone, break below the last swing low, limit sell (backtest +0.41R per trade, best in down markets)
   funding_boost: true
   funding_mult: 2.0
+  long_risk_mult: 0.5        # longs at half size, shorts full (backtest, reverse streak rule: +846%, drawdown 16.1% vs +1,455%, 21.7% at full size; better when the edge is weaker; in sample)
   streak_len: 2              # reverse streak rule: after 2 losses in a row risk drops to 1%, after 2 wins it rises to 3%, else the 2% base (backtest: +1,455%, 21.7% drawdown vs +1,932%, 22.5% flat 2%; in sample)
   risk_after_losses_pct: 1.0
   risk_after_wins_pct: 3.0
