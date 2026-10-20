@@ -305,6 +305,17 @@ class Engine:
                     return True
         return False
 
+    def _ab_base_risk(self) -> tuple[float, str]:
+        """Base risk % for the next AB order: the configured base, lowered/raised after `streak_len` losses/wins in a row among the last closed AB trades."""
+        a, base = self.s.ab, self.s.risk.ab_risk_pct
+        last = self.st.ab_results[-a.streak_len:]
+        if a.streak_len > 0 and len(last) == a.streak_len:
+            if not any(last) and a.risk_after_losses_pct > 0:
+                return a.risk_after_losses_pct, f", {a.streak_len} losses in a row -> {a.risk_after_losses_pct:g}% base"
+            if all(last) and a.risk_after_wins_pct > 0:
+                return a.risk_after_wins_pct, f", {a.streak_len} wins in a row -> {a.risk_after_wins_pct:g}% base"
+        return base, ""
+
     def _place_ab(self, coin: str, m15: pd.DataFrame, z, now: datetime) -> bool:
         a, side = self.s.ab, z.side
         word = "LONG" if side > 0 else "SHORT"
@@ -325,13 +336,15 @@ class Engine:
             except Exception:
                 f = None
         mult = a.funding_mult if f is not None and f < 0 else 1.0
-        risk_pct = self.s.risk.ab_risk_pct * mult
+        base, snote = self._ab_base_risk()
+        risk_pct = base * mult
         qty, why = self.risk.approve(self.st, coin, risk_pct, z.limit, z.stop)
         if qty <= 0:
             self._say(f"{coin}: AB setup blocked ({why})")
             return False
         risk_pct = self._fixed_risk_pct(risk_pct, qty, z.limit, z.stop)
         fnote = "short: no funding rule" if side < 0 else "funding unknown" if f is None else f"funding {f * 100:+.4f}% -> {mult:g}x"
+        fnote += snote
         review = self._review(make_setup(key, AB, coin, side, z.limit, z.stop, [z.target], risk_pct, qty * z.limit,
                                          f"4H FVG {'demand' if side > 0 else 'supply'} zone, structure break, limit at the zone midpoint; " + fnote,
                                          levels=[z.limit], funding=f))

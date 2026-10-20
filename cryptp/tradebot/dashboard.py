@@ -112,7 +112,8 @@ def build_dashboard(s: Settings, news: NewsCache) -> dict:
     status = _read_json(sd / "status.json")
     open_risk = sum(p["risk_pct"] for p in (status or {}).get("open", []))
     limits = asdict(s.risk) | dict(max_trades_per_day=s.risk.max_trades_per_day, swing_rr=s.swing.rr, swing_enabled=s.swing.enabled, ladder_enabled=s.ladder.enabled, ab_enabled=s.ab.enabled,
-                                                 ab_funding_mult=s.ab.funding_mult if s.ab.funding_boost else 1.0)
+                                                 ab_funding_mult=s.ab.funding_mult if s.ab.funding_boost else 1.0,
+                                                 ab_streak=(s.ab.streak_len, s.ab.risk_after_losses_pct, s.ab.risk_after_wins_pct))
     usage = None
     if status:
         usage = dict(open_positions=len(status["open"]), open_risk_pct=round(open_risk, 3),
@@ -234,7 +235,7 @@ def render(d: dict, now: str = "") -> str:
              (row("New entries today (UTC)", u.get("trades_today"), lim["max_trades_per_day"], "{:.0f}") if lim.get("max_trades_per_day") else "") +
              row("Daily realized loss, %", u.get("day_loss_pct"), lim["max_daily_loss_pct"]) +
              row("Drawdown from peak, R", u.get("drawdown_r"), lim["max_drawdown_r"], "{:.1f}") +
-             f"</table></div><div class=sub>Per trade: " + (f"fixed {lim['fixed_notional_usd']:g} USDT notional" if lim.get("fixed_notional_usd") else (f"AB {lim['ab_risk_pct']}% of equity, x{lim['ab_funding_mult']:g} when funding is negative" if lim.get("ab_enabled") and not lim["swing_enabled"] and not lim["ladder_enabled"]
+             f"</table></div><div class=sub>Per trade: " + (f"fixed {lim['fixed_notional_usd']:g} USDT notional" if lim.get("fixed_notional_usd") else (f"AB {lim['ab_risk_pct']}% of equity" + (f" ({lim['ab_streak'][1]:g}% after {lim['ab_streak'][0]} losses in a row, {lim['ab_streak'][2]:g}% after {lim['ab_streak'][0]} wins)" if lim.get("ab_streak") and (lim["ab_streak"][1] or lim["ab_streak"][2]) else "") + f", x{lim['ab_funding_mult']:g} when funding is negative" if lim.get("ab_enabled") and not lim["swing_enabled"] and not lim["ladder_enabled"]
                                                                        else f"swing {lim['swing_risk_pct']}%, ladder {lim['ladder_risk_pct']}% of equity")) + f". Max leverage {lim['max_leverage']}x per position, "
              f"{lim['max_gross_leverage']}x gross. Swing {'on' if lim['swing_enabled'] else 'off'}, ladder {'on' if lim['ladder_enabled'] else 'off'}, AB {'on' if lim.get('ab_enabled') else 'off'}.</div>")
 
