@@ -224,3 +224,27 @@ def test_crossboard_rows_include_the_short_side():
     rows = tab.analyze("TEST_USDT", mirrored(h4_series()), 5e6)
     orders = [r for r in rows if r["state"] == "ORDER"]
     assert orders and orders[0]["side"] == "short" and orders[0]["stop"] > orders[0]["limit"] > orders[0]["target"] and orders[0]["risk_pct"] > 0
+
+
+def test_breakeven_moves_after_the_fill_candle_and_r_stays_vs_the_original_stop():
+    pos, t0 = _pos()
+    pos.be_r = 1.0
+    advance(pos, _m15([(95, 96, 89.5, 95)], t0), NOCOST)                   # fills at 90; this candle also ran +6R but breakeven waits for the next candle
+    assert pos.status == OPEN and pos.stop == 89.0 and pos.stop0 is None
+    advance(pos, _m15([(95, 96, 94, 95)], t0 + BAR), NOCOST)               # +1R seen: stop to the entry
+    assert pos.stop == 90.0 and pos.stop0 == 89.0
+    advance(pos, _m15([(95, 95, 89.8, 90)], t0 + 2 * BAR), NOCOST)         # comes back: out at breakeven, 0R vs the original 1R risk
+    assert pos.status == CLOSED and pos.exit_reason == "stop" and abs(pos.r) < 1e-9
+
+
+def test_breakeven_off_keeps_the_original_stop_and_the_short_mirror_works():
+    pos, t0 = _pos()
+    advance(pos, _m15([(95, 96, 89.5, 95), (95, 96, 94, 95)], t0), NOCOST)
+    assert pos.stop == 89.0 and pos.stop0 is None                         # be_r default 0 = off
+    t0 = pd.Timestamp("2026-08-01", tz="UTC")
+    pos = Pos(id="ab:X:S1", strategy=AB, coin="X", side=-1, status=PENDING, created="", stop=111.0, rr=20.0, risk_usd=2.0, qty=2.0, risk_pct=0.25, ref_price=110.0, levels=[110.0],
+              weights=[1.0], filled=[False], far_edge=112.0, valid_until=(t0 + 20 * T4).isoformat(), cap_bars=1600, last_ts=(t0 - BAR).isoformat(), fixed_target=90.0, be_r=1.0)
+    advance(pos, _m15([(105, 106, 104, 105), (105, 110.5, 104, 109), (109, 109.5, 108.5, 109)], t0), NOCOST)
+    assert pos.status == OPEN and pos.stop == 110.0 and pos.stop0 == 111.0
+    advance(pos, _m15([(109, 110.2, 109, 110)], t0 + 3 * BAR), NOCOST)
+    assert pos.status == CLOSED and pos.exit_reason == "stop" and abs(pos.r) < 1e-9

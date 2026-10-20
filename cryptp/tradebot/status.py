@@ -43,8 +43,8 @@ def build_status(st: State, marks: dict[str, float], mode: str, symbols: list[st
         row = dict(strategy=p.strategy, name=STRAT[p.strategy], coin=p.coin, side="long" if p.side > 0 else "short", status=p.status,
                    entry=p.entry, planned_entry=p.ref_price, stop=p.stop, target=p.target, risk_pct=p.risk_pct, opened_at=p.opened_at,
                    created=p.created, mark=marks.get(p.coin), r_now=None, filled=None)
-        if p.entry and p.coin in marks and abs(p.entry - p.stop) > 0:
-            row["r_now"] = round((marks[p.coin] - p.entry) * p.side / abs(p.entry - p.stop), 2)
+        if p.entry and p.coin in marks and abs(p.entry - (p.stop0 if p.stop0 is not None else p.stop)) > 0:
+            row["r_now"] = round((marks[p.coin] - p.entry) * p.side / abs(p.entry - (p.stop0 if p.stop0 is not None else p.stop)), 2)
         if p.strategy != SWING:
             row["filled"] = round(sum(w for w, f in zip(p.weights, p.filled) if f), 2)
             row["levels"] = p.levels

@@ -26,7 +26,7 @@ def _finish(pos: Pos, px: float, qty: float, t_close: pd.Timestamp, reason: str,
     fee = qty * px * costs.fee_rate
     pos.fees_usd += fee
     pos.pnl_usd += (px - pos.entry) * qty * d - fee
-    risk_usd = qty * abs(pos.entry - pos.stop)
+    risk_usd = qty * abs(pos.entry - (pos.stop0 if pos.stop0 is not None else pos.stop))
     pos.r = pos.pnl_usd / risk_usd if risk_usd > 0 else 0.0
     pos.exit_price, pos.exit_reason, pos.closed_at, pos.status = px, reason, _iso(t_close), CLOSED
 
@@ -123,5 +123,10 @@ def _ladder_candle(pos, t_close, o, h, l, c, costs, ev):
         _finish(pos, pos.target, qty, t_close, "target", costs, False)
     elif (t_close - BAR - first) / BAR >= pos.cap_bars - 1:
         _finish(pos, c, qty, t_close, "time cap", costs, True)
+    elif pos.be_r > 0 and not newly and pos.stop0 is None:           # breakeven applies from the candle after the fill, never on the fill candle
+        risk0 = (pos.entry - pos.stop) * d
+        if risk0 > 0 and ((h - pos.entry) if d > 0 else (pos.entry - l)) >= pos.be_r * risk0:
+            pos.stop0, pos.stop = pos.stop, pos.entry
+            ev.append(f"{pos.coin}: {pos.strategy} stop moved to breakeven {pos.entry:.6g} (+{pos.be_r:g}R reached)")
     if not pos.active:
         ev.append(f"{pos.coin}: {pos.strategy} closed on {pos.exit_reason} {pos.r:+.2f}R")

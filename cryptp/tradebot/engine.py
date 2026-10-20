@@ -347,7 +347,7 @@ class Engine:
         pos = Pos(id=key, strategy=AB, coin=coin, side=side, status=PENDING, created=now.isoformat(timespec="seconds"), stop=z.stop, rr=z.rr,
                   risk_usd=self.st.equity * risk_pct / 100, qty=qty, risk_pct=risk_pct, ref_price=z.limit, levels=[z.limit], weights=[1.0], filled=[False],
                   far_edge=far, valid_until=z.expires.isoformat(), cap_bars=a.cap_bars * 16, last_ts=(z.arm_close - BAR).isoformat(),
-                  fixed_target=z.target, size_mult=mult, funding=f, note=fnote)
+                  fixed_target=z.target, size_mult=mult, funding=f, be_r=a.breakeven_r, note=fnote)
         self.st.positions.append(pos)
         self.st.day_entries += 1
         self._say(f"{coin}: AB {word} placed limit {z.limit:.6g} stop {z.stop:.6g} target {z.target:.6g} (R:R {z.rr:.1f}) qty {qty:.6g} risk {risk_pct:.2f}% ({fnote}), valid until {z.expires:%m-%d %H:%M}")

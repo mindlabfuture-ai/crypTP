@@ -25,3 +25,4 @@ ab:
   allow_short: true          # the mirror: supply zone, break below the last swing low, limit sell (backtest +0.41R per trade, best in down markets)
   funding_boost: true
   funding_mult: 2.0
+  breakeven_r: 1.0           # stop to breakeven once +1R in favour, target kept (backtest: drawdown ~26R -> ~12R, +0.34R -> +0.40R per trade; in sample)
