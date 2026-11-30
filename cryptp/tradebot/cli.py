@@ -25,6 +25,9 @@ def build_engine(a, s, md: MarketData | None = None, venue: str | None = None) -
     elif venue == "bybit-demo":
         from .live import BybitDemoBroker
         broker = BybitDemoBroker(s, armed=True)
+    elif venue == "velotrade":
+        from .velotrade import VelotradeBroker
+        broker = VelotradeBroker(s, armed=True)
     from .notify import from_env
     eng = Engine(s, st, md.m15, md.h4, broker=broker, funding=md.funding, notify=from_env())
     if s.orchestrator_allowed and (getattr(a, "orchestrator", False) or os.getenv("ORCHESTRATOR_ENABLED", "").lower() == "yes"):
@@ -76,8 +79,8 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="python -m cryptp.tradebot", description=__doc__)
     ap.add_argument("cmd", choices=["run", "once", "status", "resume"])
     ap.add_argument("--config", default=None, help="settings file (default tradebot.yaml if present)")
-    ap.add_argument("--venue", choices=["paper", "bybit-demo", "mexc"], default="paper",
-                    help="paper (default, simulated only) | bybit-demo (orders on Bybit Demo Trading, needs BYBIT_DEMO_API_KEY/SECRET) | "
+    ap.add_argument("--venue", choices=["paper", "bybit-demo", "velotrade", "mexc"], default="paper",
+                    help="paper (default, simulated only) | velotrade (prop-firm DXtrade account; DRY-RUN unless VELOTRADE_SEND_ORDERS=yes; needs VELOTRADE_USERNAME/PASSWORD) | bybit-demo (orders on Bybit Demo Trading, needs BYBIT_DEMO_API_KEY/SECRET) | "
                          "mexc (REAL orders; also needs live.enabled, CRYPTP_LIVE=yes, MEXC_API_KEY/SECRET)")
     ap.add_argument("--live", action="store_true", help="alias for --venue mexc")
     ap.add_argument("--orchestrator", action="store_true",
@@ -101,7 +104,7 @@ def main(argv=None) -> None:
     md = MarketData()
     eng = build_engine(a, s, md=md)
     extra = companions(a, s, md) if a.cmd != "status" else []
-    mode = {"paper": "paper", "bybit-demo": "BYBIT DEMO", "mexc": "LIVE MEXC"}[a.venue]
+    mode = {"paper": "paper", "bybit-demo": "BYBIT DEMO", "velotrade": "VELOTRADE", "mexc": "LIVE MEXC"}[a.venue]
     eng.mode = mode.lower()
     if eng.reviewer:
         eng.st.log("orchestrator ON: every setup is reviewed by Claude Opus (skip on any error)")
