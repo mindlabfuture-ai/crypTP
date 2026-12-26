@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crossboard · Quantum watchlist</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#14171c;--muted:#5f6b7a;--line:#e3e7ec;--long:#0f8a4b;--short:#c23a3a;--accent:#2457d6;--chip:#eef1f5}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1317;--card:#171c22;--text:#e8ecf1;--muted:#97a3b2;--line:#27303a;--long:#3ecf86;--short:#ff6b6b;--accent:#7aa2ff;--chip:#202833}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:1560px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:20px;margin:0 0 2px}.sub{color:var(--muted);font-size:13px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.tab{border:1px solid var(--line);background:var(--card);color:var(--text);padding:7px 12px;border-radius:999px;cursor:pointer;font:inherit}
+.tab[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.tab b{opacity:.8;margin-left:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:auto}
+table{width:100%;border-collapse:collapse;min-width:640px}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em;cursor:pointer;user-select:none}
+tr:last-child td{border-bottom:0}
+.long{color:var(--long);font-weight:600}.short{color:var(--short);font-weight:600}.muted{color:var(--muted)}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--chip);font-size:12px}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+.note{color:var(--muted);font-size:12px;margin-top:14px}
+.warn{background:#fff4d6;color:#6b4e00;border-radius:8px;padding:8px 12px;margin:12px 0;font-size:13px}
+a{color:var(--accent)}.nav{margin:4px 0 6px;font-size:13px;color:var(--muted)}
+td.wrap{white-space:normal;min-width:260px}.up{color:var(--long)}.down{color:var(--short)}
+</style>
+</head>
+<body>
+<main>
+<h1>Crossboard · Quantum watchlist</h1>
+<nav class="nav"><a data-nav href="/">Strategy A</a> · <a data-nav href="/ab">Strategy AB</a> · <b>Quantum watchlist</b> · <a data-nav href="/trades">Trading monitor ↗</a></nav>
+<div class="sub" id="meta">loading…</div>
+<div class="bar" id="tabs"></div>
+<div class="card"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
+<p class="note">Coins with quantum protection live on mainnet or planned. <b>No major coin is fully quantum-safe yet.</b> <b>Live</b> means some protection is usable on mainnet now, <b>Planned</b> means a 2027 target, <b>No date</b> means no mainnet date. The readiness notes are written by hand (last checked <span id="checked"></span>) and do not update by themselves; targets often slip. Prices refresh every 15 minutes. <b>Strategy A</b> and <b>AB</b> show what each rule sees on the last closed 4H candle. In the retests Strategy A made about 0R outside its 25 tested coins since Sept 2022, and AB lost money, so treat these as information, not entries. <b>Thin</b> means under $2M traded in 24h on MEXC: hard to buy or sell without moving the price. Being quantum-ready says nothing about returns. Not advice; no orders are placed.</p>
+</main>
+<script>
+const q=new URLSearchParams(location.search), tok=q.get('token');
+const API='/api/watchlist'+(tok?('?token='+encodeURIComponent(tok)):'');
+if(tok)document.querySelectorAll('[data-nav]').forEach(a=>a.href=a.getAttribute('href')+'?token='+encodeURIComponent(tok));
+const ST={live:'Live',planned:'Planned',nodate:'No date'};
+const TABS=[{k:'all',t:'All',f:r=>true},...Object.entries(ST).map(([k,t])=>({k,t,f:r=>r.status===k}))];
+const COLS=[['symbol','Coin'],['price','Price'],['d7','7d'],['d30','30d'],['d90','90d'],['status','Quantum'],['target','Target'],['a','Strategy A'],['ab','Strategy AB'],['tested','In A\'s 25'],['vol24_m','24h vol ($M)'],['note','Notes']];
+const dash='<span class="muted">–</span>';
+let data=null,tab='all',sort={k:null,d:1};
+const px=v=>v<1?v.toPrecision(4):v.toLocaleString(undefined,{maximumFractionDigits:v<100?4:2});
+function cell(r,c){
+ const v=r[c];
+ if(c==='symbol')return `<a href="https://www.tradingview.com/chart/?symbol=MEXC:${r.symbol}USDT${r.spot?'':'.P'}" target="_blank" rel="noopener">${r.symbol}</a>${r.spot?' <span class="pill">spot</span>':''}`;
+ if(c==='status')return `<span class="pill ${v==='live'?'long':''}">${ST[v]}</span>`;
+ if(c==='tested')return v?'yes':'<span class="muted">no</span>';
+ if(c==='note')return `${v} <a href="${r.source}" target="_blank" rel="noopener">source</a>`;
+ if(v===null||v===undefined)return dash;
+ if(c==='price')return px(v);
+ if(c==='vol24_m')return v+(r.thin?' <span class="pill">thin</span>':'');
+ if(c==='a'||c==='ab')return v==='none'?'<span class="muted">none</span>':`<span class="${v.includes('+')?'':v.endsWith('long')?'long':v.endsWith('short')?'short':''}">${v}</span>`;
+ if(['d7','d30','d90'].includes(c))return `<span class="${v>=0?'up':'down'}">${v>0?'+':''}${v}%</span>`;
+ return v}
+function render(){
+ let rows=data.rows.filter(TABS.find(x=>x.k===tab).f);
+ if(sort.k){const k=sort.k;rows=[...rows].sort((a,b)=>((a[k]??-1e18)>(b[k]??-1e18)?1:-1)*sort.d)}
+ document.getElementById('tabs').innerHTML=TABS.map(x=>`<button class="tab" aria-pressed="${x.k===tab}" data-k="${x.k}">${x.t}<b>${data.rows.filter(x.f).length}</b></button>`).join('');
+ document.getElementById('head').innerHTML='<tr>'+COLS.map(([c,l])=>`<th data-c="${c}">${l}</th>`).join('')+'</tr>';
+ document.getElementById('body').innerHTML=rows.map(r=>'<tr>'+COLS.map(([c])=>`<td class="${c==='note'?'wrap':''}">${cell(r,c)}</td>`).join('')+'</tr>').join('');
+ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{tab=b.dataset.k;render()});
+ document.querySelectorAll('th').forEach(h=>h.onclick=()=>{sort={k:h.dataset.c,d:sort.k===h.dataset.c?-sort.d:-1};render()});
+}
+async function load(){
+ try{const r=await fetch(API);if(!r.ok)throw new Error(r.status===401?'token required (add ?token=…)':'HTTP '+r.status);data=await r.json();
+  document.getElementById('checked').textContent=data.checked;
+  document.getElementById('meta').textContent=data.updated?`Updated ${new Date(data.updated).toLocaleString()} · market data for ${data.scanned} of ${data.rows.length} coins${data.scanning?' · refreshing…':''}${data.error?' · '+data.error:''}`:(data.error?'Error: '+data.error:'First scan running, a few seconds…');
+  if(data.rows.length)render();
+ }catch(e){document.getElementById('meta').textContent=String(e.message||e)}
+}
+load();setInterval(()=>load(),60000);
+</script>
+</body>
+</html>

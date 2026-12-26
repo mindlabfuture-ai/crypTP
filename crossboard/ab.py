@@ -1,8 +1,7 @@
 """Strategy AB tab for crossboard (4H, long and short; universe: top AB_TOP perps by volume, the same watchlist rule as the other tabs; the 25 backtest coins are marked).
 Rule (cryptp/ab.py, vendored here as abcore.py): demand zone = candle of a confirmed 5/5 swing low with a bullish FVG within 3 bars; armed when a 4H close breaks above the last swing
 high before that low ("need to break"); limit buy at the zone midpoint for 20 bars; stop below the zone low (0.1 ATR); target the nearest earlier swing high at least 2.5R away.
-Shorts are the mirror (supply zone, break below the last swing low, limit sell, target the earlier swing low). Sizing hint: longs 2x when the current funding rate is negative (long-only rule). Backtest (25 coins, about one year, fees and slippage included): longs about +0.34R per trade at the midpoint limit
-(+0.34R with negative funding vs +0.03R otherwise), shorts about +0.41R, 32-35% win rate, in-sample: a paper-trade candidate, not a proven edge. Screening aid only; no orders are placed."""
+Shorts are the mirror (supply zone, break below the last swing low, limit sell, target the earlier swing low). Sizing hint: longs 2x when the current funding rate is negative (long-only rule). Retest with honest limit fills: -0.14R per trade over 2,321 trades (docs/AB_GRADE1_PREREG.md); the original +0.34R / +0.41R did not hold up. Screening aid only; no orders are placed."""
 import os, threading, time
 from datetime import datetime, timezone
 import pandas as pd

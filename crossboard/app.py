@@ -1,23 +1,22 @@
-"""crossboard: 4H '100/200 cross, then pull back to the 20 EMA' dashboard for MEXC USDT perpetuals.
+"""crossboard: Strategy A, Strategy AB and a quantum watchlist for MEXC USDT perpetuals. Strategy A = Trend Pullback Swing (4H 100/200 EMA cross, then a pullback to the 20 EMA).
 
 Background thread scans the top perps by 24h volume every REFRESH_MIN minutes (closed 4H candles only) and serves
-  GET /            the dashboard page
+  GET /            Strategy A page
   GET /api/data    JSON snapshot
-  GET /daytrade    1H day-trade tab (daytrade.py), JSON at /api/daytrade
   GET /ab          Strategy AB tab (ab.py: 4H FVG demand zone + structure break, limit at the zone midpoint, 2x when funding < 0; env AB_TOP, AB_MINVOL), JSON at /api/ab
-  GET /screener-d  Sweep Reversal Ladder tab (candidate D, candd.py: weekly sweep + CHoCH + 15m FVG ladder, 4H bias + 200 EMA slope), JSON at /api/screener-d
+  GET /watchlist   quantum watchlist (watchlist.py: a fixed coin list with hand-written readiness notes), JSON at /api/watchlist
   GET /trades      redirect to the tradebot worker's live monitor page (env TRADEBOT_URL, TRADEBOT_TOKEN); crossboard itself only screens
   GET /healthz     liveness
 Telegram alerts (optional): set TELEGRAM_BOT_TOKEN (from @BotFather) and TELEGRAM_CHAT_ID; the only message crossboard sends is the watchlist update (ALERT_WATCH, on by default; one message for tokens within WATCH_HOURS (24) of crossing or that crossed in the last day).
 Env: TOP (default 150), MINVOL (USDT 24h volume, default 2000000), REFRESH_MIN (15), DASHBOARD_TOKEN (optional, then ?token=... is required),
      INCLUDE_NONCRYPTO=1 to keep stock/commodity perps.
-Screening and paper-trading aid only: no orders are placed. Backtest basis: docs in the repo's grade1-strategy notes (+0.29R/trade over 4 years, 25 tokens, fees included)."""
-import functools, html, json, os, threading, time, urllib.parse, urllib.request
+Screening and paper-trading aid only: no orders are placed. Backtest basis: docs/STRATEGY_A_RETEST_PREREG.md and docs/AB_GRADE1_PREREG.md."""
+import contextlib, json, os, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 import numpy as np, pandas as pd
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
-import abcore, ab, candd, daytrade
+import ab, watchlist
 
 BASE = "https://contract.mexc.com/api/v1/contract"
 TOP = int(os.getenv("TOP", "150")); MINVOL = float(os.getenv("MINVOL", "2000000")); REFRESH = int(os.getenv("REFRESH_MIN", "15")) * 60
@@ -137,14 +136,15 @@ def loop():
     while True:
         scan(); time.sleep(REFRESH)
 
-app = FastAPI(title="crossboard")
-threading.Thread(target=loop, daemon=True).start()
-daytrade.start(get, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
-ab.start(get, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
-# candidate D tab: same universe rule as the swing tab (top TOP perps by volume), 15m + 4H candles, refreshed in the background
-SCREEN_D = candd.ScreenerDService(lambda c: candd.fetch_mexc(c, "Min15", 3600), lambda c: candd.fetch_mexc(c, "Hour4", 1500),
-                                  functools.partial(candd.fetch_universe, TOP, MINVOL, set() if KEEP_NONCRYPTO else candd.NONCRYPTO), REFRESH)
-threading.Thread(target=SCREEN_D.get, daemon=True).start()          # warm the cache until it finishes the page shows scan progress
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    """Start the scanners with the server, not on import (so tests can import this file without network scans)."""
+    threading.Thread(target=loop, daemon=True).start()
+    ab.start(get, REFRESH, set() if KEEP_NONCRYPTO else NONCRYPTO)
+    watchlist.start(get, klines, analyze, REFRESH)
+    yield
+
+app = FastAPI(title="crossboard", lifespan=lifespan)
 
 def check(request: Request):
     if TOKEN and request.query_params.get("token") != TOKEN: raise HTTPException(401, "token required")
@@ -162,10 +162,6 @@ def telegram_test(request: Request):
 def data(request: Request):
     check(request); return JSONResponse({k: v for k, v in STATE.items() if k != "tg_error"} | {"telegram": bool(TG_TOKEN and TG_CHAT)})
 
-@app.get("/api/daytrade")
-def api_daytrade(request: Request):
-    check(request); return JSONResponse(daytrade.STATE | {"telegram": bool(TG_TOKEN and TG_CHAT)})
-
 @app.get("/api/ab")
 def api_ab(request: Request):
     check(request); return JSONResponse(ab.STATE | {"telegram": bool(TG_TOKEN and TG_CHAT)})
@@ -174,20 +170,19 @@ def api_ab(request: Request):
 def ab_page(request: Request):
     check(request); return FileResponse(os.path.join(os.path.dirname(__file__), "static", "ab.html"))
 
-@app.get("/api/screener-d")
-def api_screener_d(request: Request):
-    check(request)
-    rep = SCREEN_D.get(block=False)
-    if rep is None: return JSONResponse({"scanning": True, "done": SCREEN_D.progress[0], "total": SCREEN_D.progress[1]}, status_code=202)
-    return JSONResponse(json.loads(json.dumps(rep, default=str)))
+@app.get("/api/watchlist")
+def api_watchlist(request: Request):
+    check(request); return JSONResponse(watchlist.STATE)
 
+@app.get("/watchlist")
+def watchlist_page(request: Request):
+    check(request); return FileResponse(os.path.join(os.path.dirname(__file__), "static", "watchlist.html"))
+
+@app.get("/daytrade")
 @app.get("/screener-d")
-def screener_d_page(request: Request):
-    check(request)
-    q = ("?token=" + html.escape(request.query_params["token"], quote=True)) if TOKEN else ""
-    nav = f'<div style="margin-bottom:10px;font-size:14px"><a href="/{q}">Trend Pullback Swing</a> · <a href="/daytrade{q}">1H day trade</a> · <b>Sweep Reversal Ladder</b> · <a href="/ab{q}">Strategy AB</a> · <a href="/trades{q}">Trading monitor ↗</a></div>'
-    rep = SCREEN_D.get(block=False)
-    return HTMLResponse(candd.render_scanning(SCREEN_D.progress, nav) if rep is None else candd.render_html(rep, nav=nav))
+def removed_page(request: Request):
+    """Tabs removed on 2026-12-26: old bookmarks land on Strategy A."""
+    check(request); return RedirectResponse("/" + (("?token=" + urllib.parse.quote(TOKEN)) if TOKEN else ""))
 
 @app.get("/trades")
 def trades_page(request: Request):
@@ -196,10 +191,6 @@ def trades_page(request: Request):
     url = os.getenv("TRADEBOT_URL", "").rstrip("/"); tok = os.getenv("TRADEBOT_TOKEN", "")
     if not url: return HTMLResponse("<p style='font:15px system-ui;padding:20px'>Set TRADEBOT_URL (and TRADEBOT_TOKEN) on this service to link the trading monitor.</p>", status_code=503)
     return RedirectResponse(url + "/" + (("?token=" + urllib.parse.quote(tok)) if tok else ""))
-
-@app.get("/daytrade")
-def daytrade_page(request: Request):
-    check(request); return FileResponse(os.path.join(os.path.dirname(__file__), "static", "daytrade.html"))
 
 @app.get("/")
 def index(request: Request):
