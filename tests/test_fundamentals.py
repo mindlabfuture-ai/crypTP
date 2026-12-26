@@ -115,7 +115,14 @@ def test_service_with_nothing_cached_is_unknown_not_clear():
 
 
 def test_http_routes_and_token():
-    svc = FundamentalsService(fetcher(), feeds={"T": "http://t/rss"})
+    # the HTTP pages use the real clock, so the served event must be dated relative to today (fixed dates expire)
+    soon = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+
+    def fetch(url):
+        if "ff_calendar" in url:
+            return json.dumps([dict(CAL[0], date=soon)])
+        return RSS
+    svc = FundamentalsService(fetch, feeds={"T": "http://t/rss"})
 
     class Agent: pass
 
@@ -126,7 +133,7 @@ def test_http_routes_and_token():
             r = await c.get("/api/fundamentals/risk?token=tok")
             assert r.status == 200 and (await r.json())["status"] in ("BLOCK", "CAUTION", "CLEAR")
             j = await (await c.get("/api/fundamentals?token=tok")).json()
-            assert j["events"] and j["news"]
+            assert j["events"][0]["title"] == "CPI m/m" and j["news"]
             page = await c.get("/fundamentals?token=tok")
             assert page.status == 200 and "Fundamentals" in await page.text()
         async with TestClient(TestServer(create_app(Agent(), "s"))) as c:

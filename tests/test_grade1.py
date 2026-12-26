@@ -148,3 +148,32 @@ def test_split_holes():
     for a, b in segs:
         assert a["ts"].iloc[0] >= b["ts"].iloc[0] and a["ts"].iloc[-1] + pd.Timedelta("4h") <= b["ts"].iloc[-1] + pd.Timedelta("15min")
     assert len(split_holes(h, m.drop(index=range(8000, 8100)))) == 1
+
+
+V2 = dict(entry="touch", strong_body=1.0, order_block=True)
+
+
+def test_v2_filters_match_a_direct_recount():
+    from cryptp.indicators import atr
+    m = walk(seed=9)
+    h = agg(m)
+    base = coin_trades(h, m, variant(**FREE, entry="touch"))[0]
+    got = coin_trades(h, m, variant(**FREE, **V2))[0]
+    x = h.assign(atr=atr(h), s=h["ts"].astype("int64") // pd.Timedelta(1, "s").value if h["ts"].dt.unit == "ns" else pd.DatetimeIndex(h["ts"]).as_unit("s").asi8).set_index("s")
+    def ok(t):                                               # t_gap is the last of the three gap candles
+        mid, ob = x.loc[t["t_gap"] - 4 * 3600], x.loc[t["t_gap"] - 8 * 3600]
+        return t["side"] * (mid["close"] - mid["open"]) >= mid["atr"] and t["side"] * (ob["close"] - ob["open"]) < 0
+    want = [(t["t_in"], t["side"], t["r"]) for t in base if ok(t)]
+    assert 0 < len(want) < len(base) and [(t["t_in"], t["side"], t["r"]) for t in got] == want
+
+
+def test_v2_mirror_and_prefix():
+    m, p = walk(seed=9), variant(**FREE, **V2)
+    r = m.assign(open=10000 - m["open"], high=10000 - m["low"], low=10000 - m["high"], close=10000 - m["close"])
+    a, b = coin_trades(agg(m), m, p)[0], coin_trades(agg(r), r, p)[0]
+    key = lambda t, s: (t["t_in"], t["side"] * s, round(t["gross"], 6))
+    assert a and sorted(key(t, 1) for t in a) == sorted(key(t, -1) for t in b)
+    cut = m["ts"].iloc[150000].floor("4h")
+    s, end = m[m["ts"] < cut], cut.timestamp()
+    pick = lambda ts: [(t["t_in"], t["side"], t["r"]) for t in ts if t["t_out"] < end]
+    assert pick(a) and pick(coin_trades(agg(s), s, p)[0]) == pick(a)

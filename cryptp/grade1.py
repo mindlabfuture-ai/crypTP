@@ -37,6 +37,8 @@ class G1Params:
     entry: str = "confirm"              # confirm | touch
     target: str = "rr"                  # rr | liquidity
     need_ema: bool = False              # docs/GRADE1_EMA_PREREG.md: 4H EMA200 at the gap is required
+    strong_body: float = 0.0            # docs/GRADE1_V2_PREREG.md: body of the gap's middle candle >= this x its ATR
+    order_block: bool = False           # ... and the candle before it closed against the trade direction
     min_quote_vol: float = 0.0          # average daily quote volume over the last 180 closed 4H candles (needs a volume column)
 
 
@@ -118,7 +120,7 @@ def side_setups(h4: pd.DataFrame, m15: pd.DataFrame, d: int, p: G1Params) -> tup
     all_bos = np.array(sorted({j for j, _ in bos} | set(other)))
     small = swings(-a["l"], p.small_swing)
     lvl15 = last_swing_level(m["h"], p.ltf_swing)
-    f = dict.fromkeys(("bos", "gap", "gap_open", "touched", "idm", "discount", "confirmed", "volume", "ema", "entered", "untouched", "front_run"), 0)
+    f = dict.fromkeys(("bos", "gap", "gap_open", "touched", "idm", "discount", "confirmed", "volume", "ema", "strong", "order_block", "entered", "untouched", "front_run"), 0)
     out = []
     for j, sw in bos:
         f["bos"] += 1
@@ -186,6 +188,12 @@ def side_setups(h4: pd.DataFrame, m15: pd.DataFrame, d: int, p: G1Params) -> tup
         if p.need_ema and not ema_near:
             continue
         f["ema"] += 1
+        if p.strong_body and not a["c"][k - 1] - a["o"][k - 1] >= p.strong_body * A[k - 1]:
+            continue
+        f["strong"] += 1
+        if p.order_block and not a["c"][k - 2] < a["o"][k - 2]:
+            continue
+        f["order_block"] += 1
         dist = (fill - stop) / abs(fill)
         if not p.min_stop <= dist <= p.max_stop:
             continue
@@ -194,7 +202,7 @@ def side_setups(h4: pd.DataFrame, m15: pd.DataFrame, d: int, p: G1Params) -> tup
         if target <= fill:
             continue
         res = simulate(m, e, fill, stop, target, p, d, intrabar=p.entry == "touch")
-        out.append(dict(side=d, t_bos=int(a["t"][j]) + H4, t_touch=int(t_q), t_in=int(m["t"][e]), e=e, fill=abs(fill), stop=abs(stop),
+        out.append(dict(side=d, t_bos=int(a["t"][j]) + H4, t_touch=int(t_q), t_gap=int(a["t"][k]), t_in=int(m["t"][e]), e=e, fill=abs(fill), stop=abs(stop),
                         dist=dist, ema_near=ema_near, qv=float(qv[i4]), **res))
     return out, f
 
