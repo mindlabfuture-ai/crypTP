@@ -83,7 +83,9 @@ def _swing_candle(pos, t, t_close, o, h, l, c, costs, sizer, ev):
 def _ladder_candle(pos, t_close, o, h, l, c, costs, ev):
     d = pos.side
     can_fill = t_close <= pd.Timestamp(pos.valid_until)
-    inside = c >= pos.far_edge if d > 0 else c <= pos.far_edge          # close has not gone beyond the far edge of the gap
+    # Ladder: the close has not gone beyond the far edge of the gap. AB: one resting limit in front of that edge, so price reaches it first and it is filled
+    # whatever the close does afterwards (cancelling it here used the close to undo an earlier fill and hid losing trades).
+    inside = pos.strategy != LADDER or (c >= pos.far_edge if d > 0 else c <= pos.far_edge)
     newly = []
     if can_fill and inside:
         for k, p in enumerate(pos.levels):

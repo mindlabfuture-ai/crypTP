@@ -288,3 +288,16 @@ def test_engine_sizes_the_next_order_from_the_streak(tmp_path):
         e.cycle(now)
         pos = [p for p in e.st.positions if p.strategy == AB]
         assert len(pos) == 1 and abs(pos[0].risk_pct - want) < 0.05, (results, pos and pos[0].risk_pct)
+
+
+def test_sim_ab_limit_fills_even_when_that_candle_closes_beyond_the_zone():
+    """A resting limit fills when price reaches it; the candle's later close cannot undo the fill (it used to cancel the order and hide the loss)."""
+    pos, t0 = _pos()                                                       # limit 90, zone edge 88, stop 87.5
+    pos.stop = 87.5
+    advance(pos, _m15([(91, 91.5, 87.8, 87.9)], t0), NOCOST)               # through the limit, closes beyond the zone, stop not reached
+    assert pos.status == OPEN and pos.entry == 90.0
+    advance(pos, _m15([(91, 91.5, 87.8, 87.9), (87.9, 88, 87, 87.2)], t0), NOCOST)
+    assert pos.status == CLOSED and pos.exit_reason == "stop" and abs(pos.r + 1.0) < 1e-9
+    pos, t0 = _pos()                                                       # crash through limit and stop on one candle: a full loss, not a cancelled order
+    advance(pos, _m15([(91, 91.5, 85, 86)], t0), NOCOST)
+    assert pos.status == CLOSED and abs(pos.r + 1.0) < 1e-9
