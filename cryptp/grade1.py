@@ -252,3 +252,13 @@ def summary(tr: list[dict], key: str = "r", risk: float = 0.01) -> dict:
 
 def variant(**kw) -> G1Params:
     return replace(G1Params(), **kw)
+
+
+def split_exit(near: list[dict], far: list[dict]) -> list[dict]:
+    """Half the position at the near target, half at the far one, same entry and stop: R is the mean, the trade ends with its last half."""
+    assert len(near) == len(far)
+    out = []
+    for a, b in zip(near, far):
+        assert (a["t_in"], a["side"], a["fill"], a["stop"], a.get("coin")) == (b["t_in"], b["side"], b["fill"], b["stop"], b.get("coin"))
+        out.append(dict(b, t_out=max(a["t_out"], b["t_out"]), r=(a["r"] + b["r"]) / 2, gross=(a["gross"] + b["gross"]) / 2, why=a["why"] + "+" + b["why"]))
+    return out
