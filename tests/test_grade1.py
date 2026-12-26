@@ -187,3 +187,56 @@ def test_split_exit():
     w = walk(seed=9)
     a, b = (coin_trades(agg(w), w, variant(**FREE, entry="touch", rr=k))[0] for k in (3.0, 5.0))
     assert len(split_exit(a, b)) == len(a) > 10
+
+
+def test_kiss_state_counts_separate_kisses_and_resets_on_a_break_up():
+    from cryptp.grade1 import kiss_state
+    e, A = np.full(12, 100.0), np.ones(12)
+    #      away  kiss  touch again(not away)  away  kiss  away | one close below: not a reset | away | two closes below: reset | away
+    h = [102, 101, 100.5, 102, 101, 102, 101, 102, 100, 100, 102, 101]
+    l = [101, 99, 99, 101, 99, 101, 98, 101, 98, 98, 101, 99]
+    c = [101.5, 100.5, 100.2, 101.5, 100.5, 101.5, 99, 101.5, 99, 99, 101.5, 100.5]
+    out = kiss_state(dict(h=np.array(h, float), l=np.array(l, float), c=np.array(c, float)), e, A)
+    touch = [1, 2, 4, 6, 8, 11]                              # only bars that reach the EMA are ever used
+    assert out[touch].tolist() == [0, 0, 1, 2, 2, 0]
+
+
+KISS = [dict(kiss="wick"), dict(kiss="stack"), dict(kiss="wick", kiss_only=True), dict(kiss="wick", kiss_only=True, kiss_levels=True), dict(kiss="wick", kiss_exit=True)]
+
+
+@pytest.mark.parametrize("kw", KISS)
+def test_kiss_mirror_and_prefix(kw):
+    p, n = variant(**FREE, **kw), 0
+    for seed in (9, 11, 12):
+        m = walk(seed=seed)
+        r = m.assign(open=10000 - m["open"], high=10000 - m["low"], low=10000 - m["high"], close=10000 - m["close"])
+        h = agg(m)
+        a, b = coin_trades(h, m, p)[0], coin_trades(agg(r), r, p)[0]
+        key = lambda t, s: (t["t_in"], t["side"] * s, round(t["gross"], 6))
+        assert sorted(key(t, 1) for t in a) == sorted(key(t, -1) for t in b)
+        for q in (90001, 150000):
+            cut = m["ts"].iloc[q].floor("4h")
+            s, end = m[m["ts"] < cut], cut.timestamp()
+            pick = lambda ts: [(t["t_in"], t["side"], t["stop"], t["r"]) for t in ts if t["t_out"] < end]
+            assert pick(coin_trades(agg(s), s, p)[0]) == pick(a)
+        n += len(a)
+    assert n >= 3
+
+
+def test_kiss_trades_meet_the_rule_on_closed_candles():
+    n = 0
+    for seed in range(9, 15):
+        m = walk(seed=seed)
+        h = agg(m)
+        e = h["close"].ewm(span=50, adjust=False).mean()
+        close_t = (h["ts"] + pd.Timedelta("4h")).map(lambda x: x.timestamp())
+        base = {(t["t_bos"], t["side"]): t for t in coin_trades(h, m, variant(**FREE))[0]}
+        for t in coin_trades(h, m, variant(**FREE, kiss="wick"))[0]:
+            n += 1
+            b = base.get((t["t_bos"], t["side"]))
+            assert b is None or (t["t_in"] >= b["t_in"] and t["t_touch"] == b["t_touch"])
+            w = (close_t > t["t_touch"]) & (close_t <= t["t_in"])
+            d = t["side"]
+            wick = (h["low"] <= e) if d > 0 else (h["high"] >= e)
+            assert (d * (h["close"] - e)[w] >= 0).all() and wick[w].any()
+    assert n >= 5
