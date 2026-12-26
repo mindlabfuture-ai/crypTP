@@ -24,3 +24,45 @@ funding matters; reported beside it: longs pay and shorts receive funding, the b
 95th percentile of 200 random-entry runs (same coin, month, side, stop distance and target).
 
 A pass allows continued paper trading only. A fail means the documented edge should not be relied on. No retuning on this data.
+
+---
+# RESULT (single frozen run, 2026-12-26)
+
+Status: **FAIL as a general edge, for both versions. The documented claim itself reproduces on its own coins.** Original: 5 of 8 criteria missed; aggressive: 4 of 8.
+Separate code recomputed all 14,607 judged trades: 0 mismatches. Signals and exits equal the bot's in the tests.
+
+| Full costs unless stated | Trades | Win % | Avg R | SE | PF |
+|---|---|---|---|---|---|
+| **Claim check:** original rule, 23 of the 25 documented coins, 2022-09 on, bot costs | 1,463 | 30.1 | **+0.304** | 0.058 | 1.43 |
+| ... full costs | 1,457 | 29.9 | +0.221 | 0.057 | 1.30 |
+| **Judged, original** | 6,443 | 27.3 | **+0.076** | 0.025 | 1.10 |
+| ... shorts receive funding / bot costs / zero costs | | | +0.111 / +0.119 / +0.142 | | |
+| ... documented coins before 2022-09 | 450 | 31.6 | +0.314 | 0.105 | 1.44 |
+| ... other coins before 2022-09 | 2,002 | 29.4 | +0.197 | 0.047 | 1.28 |
+| ... **other coins from 2022-09** | 3,991 | 25.7 | **-0.011** | 0.031 | 0.99 |
+| **Judged, aggressive** | 8,164 | 31.7 | **+0.054** | 0.018 | 1.08 |
+| ... before / from 2022-09 | 3,485 / 4,679 | | +0.112 / +0.011 | | |
+
+| Criterion | Original | Aggressive |
+|---|---|---|
+| >= 200 trades | pass | pass |
+| Bootstrap 99% > 0 (5-95% range) | **FAIL** (-0.008 to +0.163) | **FAIL** (-0.001 to +0.111) |
+| PF >= 1.15 | **FAIL** (1.10) | **FAIL** (1.08) |
+| Max DD < 25% at 1% risk | **FAIL** (-96%) | **FAIL** (-89%) |
+| Before and after 2022-09 > 0 | **FAIL** | pass |
+| Longs and shorts > 0 | pass (+0.064 / +0.088) | pass (+0.063 / +0.044) |
+| Without top five coins > 0 | pass (+0.059) | pass (+0.042) |
+| Random entry p95 | **FAIL**, but see below | **FAIL**, but see below |
+
+**The random-entry criterion was unfair here and should be ignored.** It places random trades anywhere in the signal's month and in the signal's direction, so many start
+before the move that caused the signal. Checked after the run (original rule): random entries 0-15 days before the signal average +0.831R, 0-15 days after it
++0.033R; the signal itself +0.076R. The verdict does not depend on this criterion.
+
+The drawdown is large because up to 25 correlated trades are open at 1% risk each. At the bot's 0.2% risk it is -42% (original) and -34% (aggressive).
+
+Reading:
+- Unlike Grade 1 and AB, Strategy A is not refuted: positive on longs, shorts and most years to 2021, and strong on the documented coins in both periods.
+- But the edge vanished on the other coins from 2022-09, and the documented coins were picked with today's knowledge of which coins stayed popular. Trades in coins with >= $10M
+  volume at the time averaged only +0.065R (SE 0.040), so "large and liquid" alone does not reproduce it.
+- The aggressive settings have a lower average than the original on every group shown except other coins from 2022-09, where both are near zero.
+- The paper bot scans about 150 coins, which is closer to the judged pool than to the documented 25.
