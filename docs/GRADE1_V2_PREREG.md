@@ -54,3 +54,26 @@ All must hold:
   the next gap is not substituted.
 - v1 here = the "EMA not required" rule of the EMA test (same costs, volume and position limits).
 - Runner: `tools/run_grade1_v2.py`. Reported, not selecting: each condition alone, zero costs, halves, sides, years, bootstrap, random entries.
+
+---
+# RESULT, stage 1 (single frozen run, 2026-12-26; rules unchanged)
+
+Status: **STOPPED at stage 1.** Net avg R is below zero and worse than v1. Stage 2 was not run and its 273 coins remain unused: no prices were
+downloaded and no outcome was computed.
+
+| 281 coins, after costs | Trades | Win % | Avg R | SE | PF | Net (1% risk) | Max DD |
+|---|---|---|---|---|---|---|---|
+| **v2 (both conditions)** | 373 | 25.7 | -0.282 | 0.068 | 0.64 | -66.2% | -67.5% |
+| v1 | 1,677 | 31.1 | -0.125 | 0.034 | 0.83 | -89.6% | -90.5% |
+| Strong move only | 662 | 29.6 | -0.169 | 0.053 | 0.77 | -69.3% | -73.8% |
+| Order block only | 822 | 28.8 | -0.191 | 0.047 | 0.75 | -80.7% | -83.0% |
+| v2, zero costs | 374 | 26.2 | -0.217 | 0.068 | 0.71 | -57.0% | -59.0% |
+
+Halves -0.291 / -0.279; longs -0.181 (221), shorts -0.430 (152); without the top five coins -0.363. Bootstrap 5-95%: -0.409 to -0.147. Random
+entries: median +0.039R, p95 +0.124R. Prefix test passed. Separate code recomputed all 373 outcomes, both conditions and the volume filter: 0
+mismatches.
+
+Reading:
+- The two taught conditions left out of v1 were not what was missing. Each alone, and both together, gave a lower average than v1.
+- These coins were already used, so this only stops the idea; it is not evidence for trading the reverse.
+- Grade 1 stays closed. A v3 needs the walkthrough video or another new source, not another reading of the same reels.
