@@ -1,6 +1,6 @@
-# Grade 1 strategy (BigDaddy Daks / Mochi Web3) — DRAFT pre-registration
+# Grade 1 strategy (BigDaddy Daks / Mochi Web3) — pre-registration
 
-Status: **DRAFT, awaiting approval. Nothing has been run for this rule set.** Rules freeze on approval.
+Status: **FROZEN. Approved by the owner on 2026-12-26, before anything was run.** The walkthrough video was still unseen at approval.
 
 ## Source
 12 public reels, chapters 6-8 (narration auto-transcribed, slides read from sampled frames). **Not seen:** "Grade 1 Walkthrough: One Full
@@ -83,3 +83,14 @@ Any miss -> no pass and no retuning. There are already 12 pre-registration files
 ## After
 - FAIL or INCONCLUSIVE: no live use. Optional paper journal with the author's four checklist questions.
 - PASS: at least 100 forward paper trades (the reel's upper guide) before any real money.
+
+## Build details fixed before the run (gaps in the wording above, not tuning)
+- Only the single latest confirmed structural swing is watched; once a close breaks it, wait for a new one. Swings: strictly beyond the left
+  bars, equal allowed on the right. Origin and gap candles may include the origin bar itself. If the lowest gap was touched before the BOS
+  closed, there is no setup (the next gap is not substituted).
+- The IDM may form, and be taken, before the BOS closes. The 50% line is frozen at the first touch, from prices before the touch bar.
+- Stop buffer and gap/EMA distances use the ATR of the BOS bar. Confirmation bars are the 96 after the touch bar.
+- R = filled entry minus stop. The target is a resting limit (no slippage). Time exit = 2,880 15m bars.
+- Funding is counted at each 00/08/16 UTC boundary crossed. Trades are taken in entry-time order; a setup that comes while its coin has a
+  position, or while 3 are open, is skipped. Drawdown is on closed-trade equity. Halves split at the calendar midpoint of the data.
+- Bootstrap: 10,000 resamples of entry months. Random entries ignore the position limits.
