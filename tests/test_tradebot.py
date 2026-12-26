@@ -619,3 +619,31 @@ def test_telegram_only_for_armed_setups_and_entry_fills():
     assert len(sent) == 2 and "WATCH" in sent[0] and "ENTRY" in sent[1]
     e.notify = lambda m: 1 / 0
     e._tell("x")                                            # a failing send is swallowed
+
+
+def test_strategy_a_runs_the_original_rule_on_the_documented_coins():
+    from cryptp.candd import SYMBOLS
+    from cryptp.tradebot.config import Swing
+    s = load_settings("strategy-a.yaml")
+    assert s.swing == Swing() and s.swing.rr == 5.0
+    assert s.symbols == list(SYMBOLS) and len(s.symbols) == 25
+
+
+def test_strategy_ab_is_paused_but_still_manages_existing_trades(tmp_path):
+    from cryptp.tradebot.dashboard import NewsCache, build_dashboard, render
+    from cryptp.tradebot.model import AB, Pos
+    s = load_settings("strategy-ab.yaml", env_state_dir=False)
+    assert not (s.ab.enabled or s.swing.enabled or s.ladder.enabled) and s.symbols == []
+    s.state_dir, s.kill_file = str(tmp_path), str(tmp_path / "KILL")
+    feed = Feed(candles([(100, 100.5, 99.5, 100), (100, 100, 80, 81)], start=T0))
+    e = eng_mod.Engine(s, State.load(s.state_dir, 1000.0), feed.f15, feed.f4)
+    now = (T0 + pd.Timedelta(minutes=31)).to_pydatetime()
+    assert e.coins() == [] and e.cycle(now)["errors"] == 0                                     # nothing to scan, no failure
+    e.st.positions.append(Pos(id="ab:X:1", strategy=AB, coin="X", side=1, status="pending", created="", stop=90.0, rr=3.0, risk_usd=1.0, qty=0.2, risk_pct=0.1, ref_price=95.0,
+                              levels=[95.0], weights=[1.0], filled=[False], far_edge=91.0, valid_until=(T0 + 20 * pd.Timedelta(hours=4)).isoformat(), cap_bars=1600,
+                              last_ts=(T0 - BAR).isoformat(), fixed_target=110.0))
+    assert e.coins() == ["X"]
+    r = e.cycle(now)
+    assert r["closed"] == 1 and e.st.positions == [] and e.coins() == []
+    page = render(build_dashboard(s, type("N", (), {"get": lambda self: dict(status="CLEAR", reason="", headlines=[])})()))
+    assert "(paused)" in page and "Strategy AB report" in page and "lost 0.14R" in page

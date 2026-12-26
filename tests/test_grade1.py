@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from cryptp.grade1 import G1Params, apply_limits, arrays, coin_trades, find_bos, simulate, split_holes, swings, variant
+from cryptp.grade1 import G1Params, apply_limits, arrays, coin_trades, find_bos, simulate, split_exit, split_holes, swings, variant
 
 FREE = dict(fee=0.0, slip=0.0, funding=0.0, min_stop=0.0, max_stop=10.0)
 
@@ -177,3 +177,13 @@ def test_v2_mirror_and_prefix():
     s, end = m[m["ts"] < cut], cut.timestamp()
     pick = lambda ts: [(t["t_in"], t["side"], t["r"]) for t in ts if t["t_out"] < end]
     assert pick(a) and pick(coin_trades(agg(s), s, p)[0]) == pick(a)
+
+
+def test_split_exit():
+    m = bars([(100, 101, 99, 100), (100, 131, 99, 130), (130, 130, 89, 90)])
+    mk = lambda rr: dict(t_in=0, side=1, fill=100, stop=90, **simulate(m, 0, 100, 90, 100 + rr * 10, variant(**FREE), 1))
+    t = split_exit([mk(3)], [mk(5)])[0]                      # half reaches +3R, half returns to the stop
+    assert t["why"] == "target+stop" and t["r"] == pytest.approx(1.0) and t["t_out"] == mk(5)["t_out"] > mk(3)["t_out"]
+    w = walk(seed=9)
+    a, b = (coin_trades(agg(w), w, variant(**FREE, entry="touch", rr=k))[0] for k in (3.0, 5.0))
+    assert len(split_exit(a, b)) == len(a) > 10
