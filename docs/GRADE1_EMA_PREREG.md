@@ -67,3 +67,41 @@ between EMA and non-EMA trades with its bootstrap interval; skipped trades due t
 - "Five coins that contributed the most R" = the five largest sums of net R. Ties for a free position slot go in alphabetical order.
 - Random entries are drawn from the same coin, same month and same side of any hole, and ignore position limits.
 - The three no-lookahead cuts (30/55/80%) are run on every coin history.
+
+---
+# RESULT (single frozen run, 2026-12-26; rules unchanged)
+
+Status: **FAIL** (8 of 10 criteria missed). Run with `tools/run_grade1_ema.py`; all 281 coins loaded, 180 produced trades, 11 extra histories from
+holes. Before the run the runner was tried only on the six old coins. Separate code recomputed all 371 outcomes, the volume filter and the
+position count: 0 mismatches.
+
+| | Trades | Win % | Avg R | SE | PF | Net (1% risk) | Max DD |
+|---|---|---|---|---|---|---|---|
+| **Main, after costs** | 371 | 27.5 | -0.231 | 0.070 | 0.70 | -59.1% | -61.0% |
+| Zero costs | 378 | 28.6 | -0.143 | 0.070 | 0.80 | -43.7% | -47.2% |
+| Same rule, EMA not required | 1,677 | 31.1 | -0.125 | 0.034 | 0.83 | -89.6% | -90.5% |
+
+| Criterion | Result |
+|---|---|
+| >= 250 trades | pass (371) |
+| Bootstrap 99% > 0 | **FAIL** (5-95% range -0.368 to -0.088; 99.5% of resamples <= 0) |
+| PF >= 1.15 | **FAIL** (0.70) |
+| Max DD < 25% | **FAIL** (-61.0%) |
+| Both halves > 0 | **FAIL** (-0.176 / -0.254) |
+| Longs and shorts > 0 | **FAIL** (-0.106 / -0.363) |
+| Without top five coins > 0 | **FAIL** (-0.292) |
+| Beats random-entry p95 | **FAIL** (-0.231 vs +0.104; random median -0.017) |
+| Beats the no-EMA rule | **FAIL** (-0.231 vs -0.125) |
+| Prefix and mirror tests | pass |
+
+Reported only: still-trading coins -0.243R (261), stopped coins -0.203R (110); volume >= $10M -0.133R (143), $2-10M -0.293R (228); slippage 2 bps
+-0.184R, 20 bps -0.247R. EMA minus non-EMA trades: -0.076R (5-95%: -0.222 to +0.073). 22 trades skipped by position limits. Every calendar year
+2018-2026 was negative. Exits: 269 stops, 102 targets; median stop 5.75%.
+
+Reading:
+- The +0.298R that prompted this test was luck: on new coins the same condition lost money, and it was no better than leaving the EMA out.
+- Costs are not the reason. The rule loses with zero costs, and random entries in the same months did better.
+- The volume groups, sides and years above are descriptions, not leads. Trading the reverse, or only the least bad group, would be a new
+  after-the-fact idea with no evidence of its own.
+- Per the pre-registration: no retuning, and no third historical Grade 1 test unless the unseen walkthrough video shows different rules.
+- Limits: one mechanical reading of a discretionary method; spot as a perp proxy; mostly small coins.
