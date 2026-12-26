@@ -19,7 +19,9 @@ KEEP = ("open", "high", "low", "close")
 
 
 def load(folder, coin):
-    r = [pd.read_csv(f"{folder}/{coin}USDT_{tf}.csv", parse_dates=["ts"]) for tf in ("4h", "15m")]
+    r = [pd.read_csv(f"{folder}/{coin}USDT_{tf}.csv") for tf in ("4h", "15m")]
+    for d in r:
+        d["ts"] = pd.to_datetime(d["ts"], format="ISO8601", utc=True)
     return r[0], r[1]
 
 
@@ -129,7 +131,7 @@ def main():
     w, l = R[0][3]
     print(f"BTC order blocks, first return: {w}/{w + l} = {100 * w / (w + l):.1f}% (author: 200/555 = 36.0%)")
     if len(sys.argv) > 2:
-        json.dump(main_t, open(sys.argv[2], "w"))
+        json.dump(main_t, open(sys.argv[2], "w"), default=lambda x: x.item())
 
 
 if __name__ == "__main__":

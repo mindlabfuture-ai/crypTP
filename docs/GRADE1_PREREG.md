@@ -94,3 +94,53 @@ Any miss -> no pass and no retuning. There are already 12 pre-registration files
 - Funding is counted at each 00/08/16 UTC boundary crossed. Trades are taken in entry-time order; a setup that comes while its coin has a
   position, or while 3 are open, is skipped. Drawdown is on closed-trade equity. Halves split at the calendar midpoint of the data.
 - Bootstrap: 10,000 resamples of entry months. Random entries ignore the position limits.
+
+---
+# RESULT (single frozen run, 2026-12-26; rules unchanged)
+
+Status: **NO PASS.** 180 trades is below the 200 minimum, which the rules call INCONCLUSIVE; four further criteria also failed.
+Run with `tools/run_grade1.py` on Binance spot 2017-09 -> 2026-11. The first launch crashed while loading dates, before computing anything
+visible; the second printed everything below and a rerun was identical. All 180 trade outcomes were recomputed by separate code: 0 mismatches.
+
+| | Trades | Win % | Avg R | SE | PF | Net (1% risk) | Max DD |
+|---|---|---|---|---|---|---|---|
+| **Main, after costs** | 180 | 36.7 | +0.043 | 0.108 | 1.07 | +6.1% | -25.5% |
+| Zero costs | 181 | 37.0 | +0.116 | 0.108 | 1.19 | +21.0% | -21.2% |
+
+| Criterion | Result |
+|---|---|
+| >= 200 trades | **FAIL** (180) |
+| Bootstrap 99% > 0 | **FAIL** (1st percentile -0.218; 35% of resamples <= 0) |
+| PF >= 1.15 | **FAIL** (1.07) |
+| Max DD < 25% | **FAIL** (-25.5%) |
+| Both halves > 0 | pass (+0.067 / +0.023) |
+| >= 4 of 6 coins > 0 | pass (BNB +0.17, ADA +0.28, SOL +0.07, BTC +0.02; ETH -0.14, XRP -0.06) |
+| Five coins without BTC > 0 | pass (+0.049) |
+| Beats random-entry p95 | **FAIL** (+0.043 vs +0.195; random MEDIAN is +0.047) |
+| Prefix and mirror tests | pass |
+
+Reported only (each row is one change; none may be promoted to a strategy from this run):
+
+| Variant | Trades | Win % | Avg R | SE | Max DD |
+|---|---|---|---|---|---|
+| EMA 200 at the gap | 22 | 45.5 | +0.298 | 0.324 | -3.6% |
+| EMA 200 not at the gap | 158 | 35.4 | +0.008 | 0.114 | -24.1% |
+| Limit on touch, no 15m confirmation | 305 | 34.1 | -0.043 | 0.082 | -32.9% |
+| No inducement rule | 329 | 33.1 | -0.067 | 0.078 | -42.5% |
+| No discount rule | 252 | 35.7 | +0.006 | 0.090 | -28.7% |
+| Highest gap instead of lowest | 165 | 37.0 | +0.046 | 0.113 | -22.9% |
+| Opposite-liquidity target | 184 | 35.3 | -0.086 | 0.107 | -33.4% |
+| Long only / short only (split of main) | 97 / 83 | 37.1 / 36.1 | +0.060 / +0.025 | 0.147 / 0.159 | |
+
+Funnel: 5,121 BOS -> 2,725 with a gap -> 1,874 untouched at the BOS -> 1,069 revisited -> 375 with an IDM -> 330 in discount -> 204 confirmed ->
+190 inside the stop limits -> 180 after position limits. Of 805 zones never revisited, 86 were front-run (came within 0.25 ATR, then made the
+range high). BTC order-block check: 286/825 = 34.7% under my definitions vs the author's 200/555 = 36.0%.
+
+Reading:
+- The result cannot be told apart from zero, and entries at random times in the same months did just as well.
+- Waiting for the inducement and for 15m confirmation both point the way the author teaches, but the differences are within noise.
+- "Strongest" (lowest) gap was no better than the highest one.
+- The EMA 200 tier looks best but is 22 trades in nine years, with an SE larger than its average. It is an idea for a NEW pre-registration on coins
+  not used here, not a finding.
+- Yearly results swing widely (2023: -15.6R on 20 trades; 2024: +10.6R on 21), so a good recent stretch is not evidence.
+- Limits: one mechanical reading of a discretionary method; the walkthrough video was not seen; spot data as a perp proxy; a flat funding charge.
