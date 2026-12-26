@@ -1,6 +1,6 @@
-# Grade 1 with the EMA 200 required, on new coins — DRAFT pre-registration
+# Grade 1 with the EMA 200 required, on new coins — pre-registration
 
-Status: **DRAFT, awaiting approval. No result has been computed on these coins.** Rules freeze on approval.
+Status: **FROZEN. Approved by the owner on 2026-12-26, before any result was computed on these coins.**
 
 ## Question
 In the first run (docs/GRADE1_PREREG.md, no pass) the 22 trades with the 4H EMA 200 at the gap averaged +0.298R (SE 0.324), the other 158
@@ -58,3 +58,12 @@ between EMA and non-EMA trades with its bootstrap interval; skipped trades due t
 ## After
 - FAIL or INCONCLUSIVE: Grade 1 is closed as a mechanical strategy here.
 - PASS: at least 100 forward paper trades before any real money.
+
+## Build details fixed before the run (gaps in the wording above, not tuning)
+- Volume = close x base volume summed over the last 180 closed 4H candles before the touch, divided by 30. Fewer than 180 candles -> no trade.
+- After a hole of more than 3 days all indicators, swings and zones start again from nothing.
+- The "without the EMA" comparison is the same rule with the EMA requirement switched off (EMA trades included), with its own position limits.
+  EMA vs non-EMA trades is the separate, reported-only split.
+- "Five coins that contributed the most R" = the five largest sums of net R. Ties for a free position slot go in alphabetical order.
+- Random entries are drawn from the same coin, same month and same side of any hole, and ignore position limits.
+- The three no-lookahead cuts (30/55/80%) are run on every coin history.
