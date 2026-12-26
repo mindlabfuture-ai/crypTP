@@ -1,0 +1,150 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from cryptp.grade1 import G1Params, apply_limits, arrays, coin_trades, find_bos, simulate, split_holes, swings, variant
+
+FREE = dict(fee=0.0, slip=0.0, funding=0.0, min_stop=0.0, max_stop=10.0)
+
+
+def agg(m):
+    g = m.groupby(m["ts"].dt.floor("4h"))
+    return pd.DataFrame(dict(open=g["open"].first(), high=g["high"].max(), low=g["low"].min(), close=g["close"].last(), volume=g["close"].count() * 1.0)).rename_axis("ts").reset_index()
+
+
+def walk(n=200000, seed=1):
+    rng = np.random.default_rng(seed)
+    c = 5000 + np.cumsum(rng.normal(0, 1, n) * np.repeat(rng.choice([.5, 1, 2.5], n // 100), 100))
+    o = np.r_[5000, c[:-1]]
+    return pd.DataFrame(dict(ts=pd.date_range("2022-01-01", periods=n, freq="15min", tz="UTC"), open=o,
+                             high=np.maximum(o, c) + rng.random(n), low=np.minimum(o, c) - rng.random(n), close=c))
+
+
+def path(points):
+    """15m candles through 4H closes: each 4H bar moves in a straight line to the next point."""
+    x = np.concatenate([np.linspace(a, b, 17)[1:] for a, b in zip(points, points[1:])])
+    o = np.r_[points[0], x[:-1]]
+    return pd.DataFrame(dict(ts=pd.date_range("2022-01-01", periods=len(x), freq="15min", tz="UTC"), open=o,
+                             high=np.maximum(o, x), low=np.minimum(o, x), close=x))
+
+
+#  swing high 110, origin 90, impulse 90->98->106->114 (BOS), small pullback low 118 (IDM), high 130, return to the gap
+UP = [94, 96, 98, 100, 102, 104, 106, 108, 110, 107, 104, 101, 98, 94, 90, 98, 106, 114, 122, 126, 121, 118, 122, 127, 130]
+SETUP = UP + [122, 114, 107, 102, 97, 100, 103]
+
+
+def test_swing_and_bos():
+    a = arrays(agg(path(SETUP)), 1)
+    assert 7 in swings(a["h"], 5)
+    assert find_bos(a, 5)[0] == (16, 7)                       # the bar closing at 114 is the first close above 110
+
+
+def one(points, **kw):
+    m = path(points)
+    return coin_trades(agg(m), m, variant(**{**FREE, **kw}), sides=(1,))
+
+
+def test_hand_built_long():
+    tr, f = one(SETUP + [115, 125, 135, 140], entry="touch")
+    # origin bar 94->90; gap = low of 98->106 (98) over high of 94->90 (94): top 98
+    assert len(tr) == 1 and f["idm"] == 1 and f["discount"] == 1
+    t = tr[0]
+    assert t["fill"] == pytest.approx(98) and t["stop"] < 90
+    assert t["why"] == "target" and t["r"] == pytest.approx(2.0)
+    assert t["t_touch"] >= t["t_bos"]
+
+
+def test_confirmation_enters_after_the_touch_and_below_mid():
+    tr, _ = one(SETUP + [115, 125, 135, 140])
+    assert all(t["t_in"] > t["t_touch"] and t["fill"] <= 110 for t in tr)
+
+
+def test_no_inducement_no_trade():
+    pts = [94, 96, 98, 100, 102, 104, 106, 108, 110, 107, 104, 101, 98, 94, 90, 98, 106, 114, 122, 130, 122, 114, 106, 97, 100, 103, 115, 130]
+    assert not one(pts, entry="touch")[0]
+    assert len(one(pts, entry="touch", use_idm=False)[0]) == 1
+
+
+def test_premium_gap_rejected():
+    # low peak (116): the 50% line is 103, below the highest gap's top (106)
+    tr, f = one(SETUP[:17] + [116, 112, 105, 100, 103, 115], entry="touch", gap="highest", use_idm=False)
+    assert f["touched"] >= 1 and f["discount"] == 0 and not tr
+
+
+def bars(rows):
+    o, h, l, c = map(np.array, zip(*rows))
+    return dict(t=np.arange(len(rows)) * 900, o=o * 1., h=h * 1., l=l * 1., c=c * 1.)
+
+
+def test_exits_costs_and_funding():
+    p = G1Params(**FREE)
+    assert simulate(bars([(100, 130, 80, 100)]), 0, 100, 90, 120, p, 1)["r"] == -1             # both hit: stop first
+    assert simulate(bars([(100, 101, 99, 100), (85, 86, 84, 85)]), 0, 100, 90, 120, p, 1)["r"] == -1.5   # gap through the stop
+    assert simulate(bars([(100, 121, 99, 120)]), 0, 100, 90, 120, p, 1)["r"] == 2
+    assert simulate(bars([(100, 121, 99, 100), (100, 101, 89, 90)]), 0, 100, 90, 120, p, 1, intrabar=True)["why"] == "stop"
+    m = bars([(100, 101, 99, 100)] * 40 + [(100, 121, 99, 120)])                             # 10h: crosses one 8h boundary
+    q = simulate(m, 0, 100, 90, 120, variant(slip=0.0), 1)
+    assert q["r"] == pytest.approx(2 - (0.00055 * 220 + 0.0001 * 100) / 10)
+
+
+@pytest.mark.parametrize("entry", ["confirm", "touch"])
+def test_mirror(entry):
+    m = walk()
+    r = m.assign(open=10000 - m["open"], high=10000 - m["low"], low=10000 - m["high"], close=10000 - m["close"])
+    p = variant(**FREE, entry=entry)
+    a, b = coin_trades(agg(m), m, p)[0], coin_trades(agg(r), r, p)[0]
+    key = lambda t, s: (t["t_in"], t["side"] * s, round(t["gross"], 6))
+    assert len(a) > 10 and {x["side"] for x in a} == {1, -1}
+    assert sorted(key(t, 1) for t in a) == sorted(key(t, -1) for t in b)
+
+
+@pytest.mark.parametrize("entry", ["confirm", "touch"])
+@pytest.mark.parametrize("cut", [100000, 135008, 177777])
+def test_prefix_no_lookahead(cut, entry):
+    m = walk(seed=3)
+    s = m.iloc[:cut]
+    h = agg(s)
+    if cut % 16:
+        h = h.iloc[:-1]                                       # closed 4H candles only
+    p = variant(**FREE, entry=entry)
+    t_end = int(s["ts"].iloc[-1].timestamp()) + 900
+    full = [t for t in coin_trades(agg(m), m, p)[0] if t["t_out"] < t_end]
+    part = [t for t in coin_trades(h, s, p)[0] if t["t_out"] < t_end]
+    pick = lambda ts: [(t["t_in"], t["side"], t["fill"], t["stop"], t["r"], t["ema_near"]) for t in ts]
+    assert len(full) > 3 and pick(full) == pick(part)
+
+
+def test_limits():
+    mk = lambda c, a, b: dict(coin=c, side=1, t_in=a, t_out=b)
+    got = apply_limits([mk("A", 0, 10), mk("A", 5, 8), mk("B", 1, 10), mk("C", 2, 10), mk("D", 3, 9), mk("D", 10, 12)])
+    assert [(t["coin"], t["t_in"]) for t in got] == [("A", 0), ("B", 1), ("C", 2), ("D", 10)]
+
+
+def test_ema_and_volume_filters_are_causal_subsets():
+    m = walk(seed=5)
+    h = agg(m)
+    h["volume"] = np.where(np.arange(len(h)) % 2000 < 1000, 10.0, 1.0)
+    base = coin_trades(h, m, variant(**FREE, entry="touch"))[0]
+    both = variant(**FREE, entry="touch", need_ema=True, min_quote_vol=150000.0)
+    got = coin_trades(h, m, both)[0]
+    assert 0 < len(got) < len(base)
+    assert [t["t_in"] for t in got] == [t["t_in"] for t in base if t["ema_near"] and t["qv"] >= 150000]
+    for t in got[:5]:                                        # recompute both filters from closed candles only
+        c = h[h["ts"] + pd.Timedelta("4h") <= pd.Timestamp(t["t_touch"], unit="s", tz="UTC")]
+        assert t["qv"] == pytest.approx((c["close"] * c["volume"]).tail(180).sum() / 30)
+    cut = m["ts"].iloc[120000].floor("4h")
+    part = coin_trades(h[h["ts"] < cut], m[m["ts"] < cut], both)[0]
+    end = cut.timestamp()
+    pick = lambda ts: [(t["t_in"], t["r"], t["qv"]) for t in ts if t["t_out"] < end]
+    assert pick(part) == pick(got) and pick(got)
+
+
+def test_split_holes():
+    m = walk(n=20000)
+    h = agg(m)
+    m2 = m.drop(index=range(8000, 8400))                     # just over 4 days
+    segs = split_holes(h, m2)
+    assert len(segs) == 2 and segs[0][1]["ts"].iloc[-1] < segs[1][1]["ts"].iloc[0]
+    for a, b in segs:
+        assert a["ts"].iloc[0] >= b["ts"].iloc[0] and a["ts"].iloc[-1] + pd.Timedelta("4h") <= b["ts"].iloc[-1] + pd.Timedelta("15min")
+    assert len(split_holes(h, m.drop(index=range(8000, 8100)))) == 1
