@@ -185,5 +185,5 @@ def test_split_exit():
     t = split_exit([mk(3)], [mk(5)])[0]                      # half reaches +3R, half returns to the stop
     assert t["why"] == "target+stop" and t["r"] == pytest.approx(1.0) and t["t_out"] == mk(5)["t_out"] > mk(3)["t_out"]
     w = walk(seed=9)
-    a, b = (coin_trades(agg(w), w, variant(entry="touch", rr=k))[0] for k in (3.0, 5.0))
+    a, b = (coin_trades(agg(w), w, variant(**FREE, entry="touch", rr=k))[0] for k in (3.0, 5.0))
     assert len(split_exit(a, b)) == len(a) > 10

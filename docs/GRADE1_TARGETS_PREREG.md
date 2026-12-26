@@ -14,7 +14,7 @@ Entries, stop, costs, $2M volume limit and 5-position limit are exactly those of
 
 ## Data
 The 281 coins (`docs/grade1_ema_universe.txt`) and the 273 coins (`docs/grade1_v2_universe.txt`), pooled as one 554-coin portfolio, one run. Each set is
-also shown alone, and the six original coins with the settings of the first test (v1: 3 positions, 2 bps, no volume limit).
+also shown alone (halves split at 2022-06-01, as before), and the six original coins with the settings of the first test (v1: 3 positions, 2 bps, no volume limit).
 
 ## Worth a forward paper test only if ALL hold for the main exit on the pooled coins (v1 and v2 judged separately)
 Bootstrap 99% > 0; PF >= 1.15; max drawdown < 25%; both halves > 0; longs and shorts > 0; > 0 on both coin sets; > 0 without the top five coins;
