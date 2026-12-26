@@ -77,3 +77,10 @@ Reading:
 - The two taught conditions left out of v1 were not what was missing. Each alone, and both together, gave a lower average than v1.
 - These coins were already used, so this only stops the idea; it is not evidence for trading the reverse.
 - Grade 1 stays closed. A v3 needs the walkthrough video or another new source, not another reading of the same reels.
+
+---
+# Stage 2 override (written before any stage 2 price was downloaded)
+The frozen rules say stage 2 runs only if stage 1 survives. It did not. On 2026-12-26 the owner asked for stage 2 anyway.
+- Rules, coin list, costs and all pass criteria stay exactly as frozen. One run.
+- Because stage 1 failed, a stage 2 pass would be conflicting evidence, not a confirmation: it would allow a forward paper test only.
+- This uses up the 273 coins for Grade 1. They cannot serve as unseen data for a later version.
