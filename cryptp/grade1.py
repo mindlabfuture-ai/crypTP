@@ -1,0 +1,224 @@
+"""Grade 1 strategy (docs/GRADE1_PREREG.md, frozen): 4H BOS -> lowest FVG of the leg -> inducement taken -> first return in discount ->
+15m CHoCH body close -> stop beyond the leg origin, 1:2 target. The short side runs the same code on negated prices, so it is an exact mirror.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+import numpy as np
+import pandas as pd
+
+from .indicators import atr, ema
+
+H4, M15, H8 = 4 * 3600, 900, 8 * 3600
+
+
+@dataclass(frozen=True)
+class G1Params:
+    swing: int = 5
+    small_swing: int = 2
+    ltf_swing: int = 3
+    min_gap_atr: float = 0.1
+    stop_atr: float = 0.1
+    near_atr: float = 0.5
+    front_atr: float = 0.25
+    touch_bars: int = 120               # 4H bars the zone stays valid after the BOS
+    confirm_bars: int = 96              # 15m bars after the touch bar
+    max_hold: int = 2880                # 15m bars
+    min_stop: float = 0.005
+    max_stop: float = 0.10
+    rr: float = 2.0
+    fee: float = 0.00055
+    slip: float = 0.0002
+    funding: float = 0.0001
+    use_idm: bool = True
+    use_discount: bool = True
+    gap: str = "lowest"                 # lowest | highest
+    entry: str = "confirm"              # confirm | touch
+    target: str = "rr"                  # rr | liquidity
+
+
+def secs(ts) -> np.ndarray:
+    return pd.DatetimeIndex(ts).as_unit("s").asi8
+
+
+def arrays(df: pd.DataFrame, d: int) -> dict:
+    """Candles as arrays; d=-1 negates prices (high and low swap) so that a short becomes a long."""
+    o, h, l, c = (df[x].to_numpy(float) for x in ("open", "high", "low", "close"))
+    return dict(t=secs(df["ts"]), o=d * o, h=h if d > 0 else -l, l=l if d > 0 else -h, c=d * c)
+
+
+def swings(x: np.ndarray, k: int) -> np.ndarray:
+    """Bars that are swing highs of x: strictly above the k bars to the left, >= the k bars to the right. Known only at the close of bar i+k."""
+    s = pd.Series(x)
+    left = s.shift(1).rolling(k).max()
+    right = s[::-1].shift(1).rolling(k).max()[::-1]
+    return np.flatnonzero((s > left) & (s >= right))
+
+
+def find_bos(a: dict, k: int) -> list[tuple[int, int]]:
+    """(BOS bar, broken swing bar): first close beyond the latest confirmed swing high."""
+    conf = {int(i) + k: int(i) for i in swings(a["h"], k)}
+    out, cur = [], None
+    for j in range(len(a["c"])):
+        if cur is not None and a["c"][j] > a["h"][cur]:
+            out.append((j, cur))
+            cur = None
+        if j in conf:
+            cur = conf[j]
+    return out
+
+
+def last_swing_level(x: np.ndarray, k: int) -> np.ndarray:
+    """Latest swing high confirmed at or before the close of each bar."""
+    s = np.full(len(x), np.nan)
+    i = swings(x, k)
+    s[i + k] = x[i]
+    return pd.Series(s).ffill().to_numpy()
+
+
+def simulate(m: dict, e: int, fill: float, stop: float, target: float, p: G1Params, d: int, intrabar: bool = False) -> dict:
+    """Walk 15m bars from entry bar e. Stop first when a bar holds both. Prices are in the (possibly negated) frame of side d."""
+    end = min(e + p.max_hold, len(m["c"]))
+    lo, hi = m["l"][e:end], m["h"][e:end]
+    s_hit, t_hit = lo <= stop, hi >= target
+    if intrabar:
+        t_hit = t_hit.copy()
+        t_hit[0] = False                                    # filled inside the bar: the high may have come before the fill
+    s = int(np.argmax(s_hit)) if s_hit.any() else len(lo)
+    t = int(np.argmax(t_hit)) if t_hit.any() else len(lo)
+    slip = p.slip * abs(fill)
+    if s < len(lo) and s <= t:
+        x, why = e + s, "stop"
+        px = (min(m["o"][x], stop) if not (intrabar and s == 0) else stop) - slip
+    elif t < len(lo):
+        x, why = e + t, "target"
+        px = max(m["o"][x], target)
+    else:
+        x, why = end - 1, "time" if end == e + p.max_hold else "open"
+        px = m["c"][x] - slip
+    n_fund = m["t"][x] // H8 - m["t"][e] // H8
+    risk = fill - stop
+    gross = (px - fill) / risk
+    cost = (p.fee * (abs(fill) + abs(px)) + p.funding * abs(fill) * n_fund) / risk
+    return dict(x=x, t_out=int(m["t"][x]) + M15, why=why, gross=gross, r=gross - cost)
+
+
+def side_setups(h4: pd.DataFrame, m15: pd.DataFrame, d: int, p: G1Params) -> tuple[list[dict], dict]:
+    """All trades of one side, before position limits, plus the funnel."""
+    a, m = arrays(h4, d), arrays(m15, d)
+    A = atr(h4).to_numpy()
+    e200 = ema(h4["close"], 200).to_numpy() * d
+    e200[:200] = np.nan
+    bos = find_bos(a, p.swing)
+    other = [j for j, _ in find_bos(arrays(h4, -d), p.swing)]
+    all_bos = np.array(sorted({j for j, _ in bos} | set(other)))
+    small = swings(-a["l"], p.small_swing)
+    lvl15 = last_swing_level(m["h"], p.ltf_swing)
+    f = dict.fromkeys(("bos", "gap", "gap_open", "touched", "idm", "discount", "confirmed", "entered", "untouched", "front_run"), 0)
+    out = []
+    for j, sw in bos:
+        f["bos"] += 1
+        org = sw + int(np.argmin(a["l"][sw: j + 1]))
+        ks = np.arange(org + 2, j + 1)
+        ks = ks[a["l"][ks] - a["h"][ks - 2] >= p.min_gap_atr * A[ks]]
+        if not len(ks):
+            continue
+        f["gap"] += 1
+        k = int(ks[np.argmin(a["l"][ks])] if p.gap == "lowest" else ks[np.argmax(a["l"][ks])])
+        top, bot = a["l"][k], a["h"][k - 2]
+        if k < j and a["l"][k + 1: j + 1].min() <= top:
+            continue
+        f["gap_open"] += 1
+        # zone life: from the BOS close to the next BOS close (either side) or the time limit
+        nxt = all_bos[np.searchsorted(all_bos, j, side="right"):]
+        last4 = min(j + p.touch_bars, int(nxt[0]) if len(nxt) else len(a["c"]) - 1, len(a["c"]) - 1)
+        b0, b1 = np.searchsorted(m["t"], [a["t"][j] + H4, a["t"][last4] + H4])
+        hit = np.flatnonzero(m["l"][b0:b1] <= top)
+        if not len(hit):
+            f["untouched"] += 1
+            near = np.flatnonzero(m["l"][b0:b1] <= top + p.front_atr * A[j])
+            if len(near):
+                n0 = b0 + near[0]
+                rh = max(a["h"][org: j + 1].max(), m["h"][b0: n0 + 1].max())
+                f["front_run"] += bool((m["h"][n0 + 1: b1] >= rh).any())
+            continue
+        f["touched"] += 1
+        q = b0 + int(hit[0])
+        t_q = m["t"][q]
+        if p.use_idm:
+            c = small[(small > org) & (small > k)]
+            c = c[(a["l"][c] > top) & (a["t"][np.minimum(c + p.small_swing, len(a["t"]) - 1)] + H4 <= t_q)]
+            if not len(c):
+                continue
+        f["idm"] += 1
+        rng_hi = max(a["h"][org: j + 1].max(), m["h"][b0:q].max() if q > b0 else -np.inf)
+        mid = (a["l"][org] + rng_hi) / 2
+        if p.use_discount and top > mid:
+            continue
+        f["discount"] += 1
+        stop = a["l"][org] - p.stop_atr * A[j]
+        if p.entry == "touch":
+            e, fill = q, min(m["o"][q], top)
+        else:
+            w = slice(q + 1, min(q + 1 + p.confirm_bars, len(m["c"])))
+            ok = np.flatnonzero(m["c"][w] > lvl15[w])
+            if m["l"][q] <= stop or not len(ok):
+                continue
+            cb = q + 1 + int(ok[0])
+            if m["l"][q: cb + 1].min() <= stop or cb + 1 >= len(m["c"]):
+                continue
+            e = cb + 1
+            fill = m["o"][e]
+            if p.use_discount and fill > mid:
+                continue
+            fill += p.slip * abs(fill)
+        f["confirmed"] += 1
+        dist = (fill - stop) / abs(fill)
+        if not p.min_stop <= dist <= p.max_stop:
+            continue
+        f["entered"] += 1
+        target = fill + p.rr * (fill - stop) if p.target == "rr" else rng_hi
+        if target <= fill:
+            continue
+        i4 = np.searchsorted(a["t"], t_q - H4, side="right") - 1          # last closed 4H bar at the touch
+        near = p.near_atr * A[j]
+        res = simulate(m, e, fill, stop, target, p, d, intrabar=p.entry == "touch")
+        out.append(dict(side=d, t_bos=int(a["t"][j]) + H4, t_touch=int(t_q), t_in=int(m["t"][e]), e=e, fill=abs(fill), stop=abs(stop),
+                        dist=dist, ema_near=bool(bot - near <= e200[i4] <= top + near), **res))
+    return out, f
+
+
+def coin_trades(h4, m15, p: G1Params, sides=(1, -1)) -> tuple[list[dict], dict]:
+    out, funnel = [], {}
+    for d in sides:
+        t, f = side_setups(h4, m15, d, p)
+        out += t
+        funnel = {k: funnel.get(k, 0) + v for k, v in f.items()}
+    return sorted(out, key=lambda r: (r["t_in"], -r["side"])), funnel
+
+
+def apply_limits(trades: list[dict], max_open: int = 3) -> list[dict]:
+    """One position per coin and at most max_open in total, first come first served."""
+    out, live = [], []
+    for t in sorted(trades, key=lambda r: (r["t_in"], r["coin"], -r["side"])):
+        live = [x for x in live if x["t_out"] > t["t_in"]]
+        if len(live) >= max_open or any(x["coin"] == t["coin"] for x in live):
+            continue
+        live.append(t)
+        out.append(t)
+    return out
+
+
+def summary(tr: list[dict], key: str = "r", risk: float = 0.01) -> dict:
+    if not tr:
+        return dict(n=0, win=np.nan, avg=np.nan, se=np.nan, pf=np.nan, dd=np.nan, net=np.nan)
+    r = np.array([t[key] for t in sorted(tr, key=lambda t: t["t_out"])])
+    eq = np.r_[1.0, np.cumprod(1 + risk * r)]
+    loss = -r[r < 0].sum()
+    return dict(n=len(r), win=100 * (r > 0).mean(), avg=r.mean(), se=r.std(ddof=1) / len(r) ** 0.5 if len(r) > 1 else np.nan,
+                pf=r[r > 0].sum() / loss if loss else np.inf, dd=100 * (eq / np.maximum.accumulate(eq) - 1).min(), net=100 * (eq[-1] - 1))
+
+
+def variant(**kw) -> G1Params:
+    return replace(G1Params(), **kw)
