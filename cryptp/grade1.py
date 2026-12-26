@@ -39,6 +39,10 @@ class G1Params:
     need_ema: bool = False              # docs/GRADE1_EMA_PREREG.md: 4H EMA200 at the gap is required
     strong_body: float = 0.0            # docs/GRADE1_V2_PREREG.md: body of the gap's middle candle >= this x its ATR
     order_block: bool = False           # ... and the candle before it closed against the trade direction
+    kiss: str = ""                      # docs/GRADE1_KISS_PREREG.md: "" | wick | stack | full (4H wick to the EMA50 that closes back, at the gap)
+    kiss_only: bool = False             # the kiss replaces the 15m CHoCH instead of adding to it
+    kiss_levels: bool = False           # stop beyond the kiss wick, target the last high
+    kiss_exit: bool = False             # also close the trade on a 4H close beyond the EMA50
     min_quote_vol: float = 0.0          # average daily quote volume over the last 180 closed 4H candles (needs a volume column)
 
 
@@ -108,6 +112,26 @@ def simulate(m: dict, e: int, fill: float, stop: float, target: float, p: G1Para
     return dict(x=x, t_out=int(m["t"][x]) + M15, why=why, gross=gross, r=gross - cost)
 
 
+def kiss_state(a: dict, e: np.ndarray, A: np.ndarray) -> np.ndarray:
+    """Per 4H bar: how many separate EMA kisses came before the current approach. A kiss is a bar that reaches the EMA and closes back on the trend side, after price
+    had been >= 1 ATR away since the last contact. Two closes in a row beyond the EMA (the "break-up") reset the count. Uses closed bars up to each bar only."""
+    n = armed_n = below = 0
+    away, out = False, np.zeros(len(e), int)
+    for i in range(len(e)):
+        if not np.isfinite(e[i]):
+            continue
+        out[i] = armed_n
+        below = below + 1 if a["c"][i] < e[i] else 0
+        if below >= 2:
+            n, armed_n, away = 0, 0, False
+        elif a["l"][i] <= e[i]:
+            n += bool(away and a["c"][i] > e[i])
+            away = False
+        elif not away and a["h"][i] - e[i] >= A[i]:
+            away, armed_n = True, n
+    return out
+
+
 def side_setups(h4: pd.DataFrame, m15: pd.DataFrame, d: int, p: G1Params) -> tuple[list[dict], dict]:
     """All trades of one side, before position limits, plus the funnel."""
     a, m = arrays(h4, d), arrays(m15, d)
@@ -115,12 +139,20 @@ def side_setups(h4: pd.DataFrame, m15: pd.DataFrame, d: int, p: G1Params) -> tup
     e200 = ema(h4["close"], 200).to_numpy() * d
     e200[:200] = np.nan
     qv = (h4["close"] * h4["volume"]).rolling(180).sum().to_numpy() / 30 if "volume" in h4 else np.full(len(h4), np.nan)
+    if p.kiss:
+        e20, e50, e100 = (ema(h4["close"], n).to_numpy() * d for n in (20, 50, 100))
+        prior = kiss_state(a, np.where(np.isfinite(e200), e50, np.nan), A)
+        good = (a["l"] <= e50) & (a["c"] > e50) & np.isfinite(e200)
+        if p.kiss in ("stack", "full"):
+            good &= (e20 > e50) & (e50 > e100) & (e100 > e200)
+        if p.kiss == "full":
+            good &= prior >= 2
     bos = find_bos(a, p.swing)
     other = [j for j, _ in find_bos(arrays(h4, -d), p.swing)]
     all_bos = np.array(sorted({j for j, _ in bos} | set(other)))
     small = swings(-a["l"], p.small_swing)
     lvl15 = last_swing_level(m["h"], p.ltf_swing)
-    f = dict.fromkeys(("bos", "gap", "gap_open", "touched", "idm", "discount", "confirmed", "volume", "ema", "strong", "order_block", "entered", "untouched", "front_run"), 0)
+    f = dict.fromkeys(("bos", "gap", "gap_open", "touched", "idm", "discount", "confirmed", "volume", "ema", "strong", "order_block", "entered", "untouched", "front_run", "kiss"), 0)
     out = []
     for j, sw in bos:
         f["bos"] += 1
@@ -166,12 +198,30 @@ def side_setups(h4: pd.DataFrame, m15: pd.DataFrame, d: int, p: G1Params) -> tup
         if p.entry == "touch":
             e, fill = q, min(m["o"][q], top)
         else:
+            if p.kiss:                                      # first good kiss that also reaches the gap, with no 4H close beyond the EMA since the touch
+                i, lim, ki = int(np.searchsorted(a["t"], t_q, side="right")) - 1, t_q + p.confirm_bars * M15, None
+                while i < len(a["t"]) and a["t"][i] + H4 <= lim and a["c"][i] >= e50[i]:
+                    if good[i] and a["l"][i] <= top:
+                        ki = i
+                        break
+                    i += 1
+                if ki is None:
+                    continue
+                f["kiss"] += 1
+                e_kiss = int(np.searchsorted(m["t"], a["t"][ki] + H4))
             w = slice(q + 1, min(q + 1 + p.confirm_bars, len(m["c"])))
             ok = np.flatnonzero(m["c"][w] > lvl15[w])
-            if m["l"][q] <= stop or not len(ok):
+            if m["l"][q] <= stop or not (len(ok) or p.kiss_only):
                 continue
-            cb = q + 1 + int(ok[0])
-            if m["l"][q: cb + 1].min() <= stop or cb + 1 >= len(m["c"]):
+            cb = e_kiss - 1 if p.kiss_only else q + 1 + int(ok[0])
+            if p.kiss:
+                cb = max(cb, e_kiss - 1)
+                done = slice(ki, int(np.searchsorted(a["t"], m["t"][cb] + M15 - H4, side="right")))     # 4H bars closed by the entry
+                if (a["c"][done] < e50[done]).any():
+                    continue
+                if p.kiss_levels:
+                    stop = a["l"][ki] - p.stop_atr * A[ki]
+            if m["l"][(e_kiss if p.kiss_levels else q): cb + 1].min(initial=np.inf) <= stop or cb + 1 >= len(m["c"]):
                 continue
             e = cb + 1
             fill = m["o"][e]
@@ -198,10 +248,16 @@ def side_setups(h4: pd.DataFrame, m15: pd.DataFrame, d: int, p: G1Params) -> tup
         if not p.min_stop <= dist <= p.max_stop:
             continue
         f["entered"] += 1
-        target = fill + p.rr * (fill - stop) if p.target == "rr" else rng_hi
+        target = fill + p.rr * (fill - stop) if p.target == "rr" and not p.kiss_levels else rng_hi
         if target <= fill:
             continue
-        res = simulate(m, e, fill, stop, target, p, d, intrabar=p.entry == "touch")
+        pp = p
+        if p.kiss_exit:                                     # leave at the close of the first 4H bar that closes beyond the EMA after the entry
+            i0 = int(np.searchsorted(a["t"] + H4, m["t"][e], side="right"))
+            bad = np.flatnonzero(a["c"][i0:] < e50[i0:])
+            if len(bad):
+                pp = replace(p, max_hold=max(1, min(p.max_hold, int(np.searchsorted(m["t"], a["t"][i0 + bad[0]] + H4)) - e)))
+        res = simulate(m, e, fill, stop, target, pp, d, intrabar=p.entry == "touch")
         out.append(dict(side=d, t_bos=int(a["t"][j]) + H4, t_touch=int(t_q), t_gap=int(a["t"][k]), t_in=int(m["t"][e]), e=e, fill=abs(fill), stop=abs(stop),
                         dist=dist, ema_near=ema_near, qv=float(qv[i4]), **res))
     return out, f
