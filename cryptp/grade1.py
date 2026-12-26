@@ -36,6 +36,8 @@ class G1Params:
     gap: str = "lowest"                 # lowest | highest
     entry: str = "confirm"              # confirm | touch
     target: str = "rr"                  # rr | liquidity
+    need_ema: bool = False              # docs/GRADE1_EMA_PREREG.md: 4H EMA200 at the gap is required
+    min_quote_vol: float = 0.0          # average daily quote volume over the last 180 closed 4H candles (needs a volume column)
 
 
 def secs(ts) -> np.ndarray:
@@ -110,12 +112,13 @@ def side_setups(h4: pd.DataFrame, m15: pd.DataFrame, d: int, p: G1Params) -> tup
     A = atr(h4).to_numpy()
     e200 = ema(h4["close"], 200).to_numpy() * d
     e200[:200] = np.nan
+    qv = (h4["close"] * h4["volume"]).rolling(180).sum().to_numpy() / 30 if "volume" in h4 else np.full(len(h4), np.nan)
     bos = find_bos(a, p.swing)
     other = [j for j, _ in find_bos(arrays(h4, -d), p.swing)]
     all_bos = np.array(sorted({j for j, _ in bos} | set(other)))
     small = swings(-a["l"], p.small_swing)
     lvl15 = last_swing_level(m["h"], p.ltf_swing)
-    f = dict.fromkeys(("bos", "gap", "gap_open", "touched", "idm", "discount", "confirmed", "entered", "untouched", "front_run"), 0)
+    f = dict.fromkeys(("bos", "gap", "gap_open", "touched", "idm", "discount", "confirmed", "volume", "ema", "entered", "untouched", "front_run"), 0)
     out = []
     for j, sw in bos:
         f["bos"] += 1
@@ -174,6 +177,15 @@ def side_setups(h4: pd.DataFrame, m15: pd.DataFrame, d: int, p: G1Params) -> tup
                 continue
             fill += p.slip * abs(fill)
         f["confirmed"] += 1
+        i4 = np.searchsorted(a["t"], t_q - H4, side="right") - 1          # last closed 4H bar at the touch
+        near = p.near_atr * A[j]
+        ema_near = bool(bot - near <= e200[i4] <= top + near)
+        if p.min_quote_vol and not qv[i4] >= p.min_quote_vol:
+            continue
+        f["volume"] += 1
+        if p.need_ema and not ema_near:
+            continue
+        f["ema"] += 1
         dist = (fill - stop) / abs(fill)
         if not p.min_stop <= dist <= p.max_stop:
             continue
@@ -181,11 +193,9 @@ def side_setups(h4: pd.DataFrame, m15: pd.DataFrame, d: int, p: G1Params) -> tup
         target = fill + p.rr * (fill - stop) if p.target == "rr" else rng_hi
         if target <= fill:
             continue
-        i4 = np.searchsorted(a["t"], t_q - H4, side="right") - 1          # last closed 4H bar at the touch
-        near = p.near_atr * A[j]
         res = simulate(m, e, fill, stop, target, p, d, intrabar=p.entry == "touch")
         out.append(dict(side=d, t_bos=int(a["t"][j]) + H4, t_touch=int(t_q), t_in=int(m["t"][e]), e=e, fill=abs(fill), stop=abs(stop),
-                        dist=dist, ema_near=bool(bot - near <= e200[i4] <= top + near), **res))
+                        dist=dist, ema_near=ema_near, qv=float(qv[i4]), **res))
     return out, f
 
 
@@ -196,6 +206,18 @@ def coin_trades(h4, m15, p: G1Params, sides=(1, -1)) -> tuple[list[dict], dict]:
         out += t
         funnel = {k: funnel.get(k, 0) + v for k, v in f.items()}
     return sorted(out, key=lambda r: (r["t_in"], -r["side"])), funnel
+
+
+def split_holes(h4: pd.DataFrame, m15: pd.DataFrame, max_gap: str = "3D") -> list[tuple[pd.DataFrame, pd.DataFrame]]:
+    """Separate histories on each side of a hole in the 15m candles; 4H candles that reach across a hole are dropped."""
+    seg = (m15["ts"].diff() > pd.Timedelta(max_gap)).cumsum()
+    out = []
+    for _, m in m15.groupby(seg):
+        lo, hi = m["ts"].iloc[0], m["ts"].iloc[-1] + pd.Timedelta("15min")
+        h = h4[(h4["ts"] >= lo) & (h4["ts"] + pd.Timedelta("4h") <= hi)]
+        if len(h) > 250:                                     # shorter than the EMA200 and swing warm-up
+            out.append((h.reset_index(drop=True), m.reset_index(drop=True)))
+    return out
 
 
 def apply_limits(trades: list[dict], max_open: int = 3) -> list[dict]:

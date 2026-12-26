@@ -2,14 +2,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from cryptp.grade1 import G1Params, apply_limits, arrays, coin_trades, find_bos, simulate, swings, variant
+from cryptp.grade1 import G1Params, apply_limits, arrays, coin_trades, find_bos, simulate, split_holes, swings, variant
 
 FREE = dict(fee=0.0, slip=0.0, funding=0.0, min_stop=0.0, max_stop=10.0)
 
 
 def agg(m):
     g = m.groupby(m["ts"].dt.floor("4h"))
-    return pd.DataFrame(dict(open=g["open"].first(), high=g["high"].max(), low=g["low"].min(), close=g["close"].last())).rename_axis("ts").reset_index()
+    return pd.DataFrame(dict(open=g["open"].first(), high=g["high"].max(), low=g["low"].min(), close=g["close"].last(), volume=g["close"].count() * 1.0)).rename_axis("ts").reset_index()
 
 
 def walk(n=200000, seed=1):
@@ -118,3 +118,33 @@ def test_limits():
     mk = lambda c, a, b: dict(coin=c, side=1, t_in=a, t_out=b)
     got = apply_limits([mk("A", 0, 10), mk("A", 5, 8), mk("B", 1, 10), mk("C", 2, 10), mk("D", 3, 9), mk("D", 10, 12)])
     assert [(t["coin"], t["t_in"]) for t in got] == [("A", 0), ("B", 1), ("C", 2), ("D", 10)]
+
+
+def test_ema_and_volume_filters_are_causal_subsets():
+    m = walk(seed=5)
+    h = agg(m)
+    h["volume"] = np.where(np.arange(len(h)) % 2000 < 1000, 10.0, 1.0)
+    base = coin_trades(h, m, variant(**FREE, entry="touch"))[0]
+    both = variant(**FREE, entry="touch", need_ema=True, min_quote_vol=150000.0)
+    got = coin_trades(h, m, both)[0]
+    assert 0 < len(got) < len(base)
+    assert [t["t_in"] for t in got] == [t["t_in"] for t in base if t["ema_near"] and t["qv"] >= 150000]
+    for t in got[:5]:                                        # recompute both filters from closed candles only
+        c = h[h["ts"] + pd.Timedelta("4h") <= pd.Timestamp(t["t_touch"], unit="s", tz="UTC")]
+        assert t["qv"] == pytest.approx((c["close"] * c["volume"]).tail(180).sum() / 30)
+    cut = m["ts"].iloc[120000].floor("4h")
+    part = coin_trades(h[h["ts"] < cut], m[m["ts"] < cut], both)[0]
+    end = cut.timestamp()
+    pick = lambda ts: [(t["t_in"], t["r"], t["qv"]) for t in ts if t["t_out"] < end]
+    assert pick(part) == pick(got) and pick(got)
+
+
+def test_split_holes():
+    m = walk(n=20000)
+    h = agg(m)
+    m2 = m.drop(index=range(8000, 8400))                     # just over 4 days
+    segs = split_holes(h, m2)
+    assert len(segs) == 2 and segs[0][1]["ts"].iloc[-1] < segs[1][1]["ts"].iloc[0]
+    for a, b in segs:
+        assert a["ts"].iloc[0] >= b["ts"].iloc[0] and a["ts"].iloc[-1] + pd.Timedelta("4h") <= b["ts"].iloc[-1] + pd.Timedelta("15min")
+    assert len(split_holes(h, m.drop(index=range(8000, 8100)))) == 1
