@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Crossboard</title>
+<title>Crossboard · Strategy A</title>
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--text:#14171c;--muted:#5f6b7a;--line:#e3e7ec;--long:#0f8a4b;--short:#c23a3a;--accent:#2457d6;--chip:#eef1f5}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1317;--card:#171c22;--text:#e8ecf1;--muted:#97a3b2;--line:#27303a;--long:#3ecf86;--short:#ff6b6b;--accent:#7aa2ff;--chip:#202833}}
@@ -29,12 +29,12 @@ a{color:var(--accent)}.nav{margin:4px 0 6px;font-size:13px;color:var(--muted)}
 </head>
 <body>
 <main>
-<h1>Crossboard</h1>
-<nav class="nav"><b>Trend Pullback Swing</b> · <a id="goday" href="/daytrade">1H day trade</a> · <a id="gosd" href="/screener-d">Sweep Reversal Ladder</a> · <a id="goab" href="/ab">Strategy AB</a> · <a id="gotr" href="/trades">Trading monitor ↗</a></nav>
+<h1>Crossboard · Strategy A</h1>
+<nav class="nav"><b>Strategy A</b> · <a data-nav href="/ab">Strategy AB</a> · <a data-nav href="/watchlist">Quantum watchlist</a> · <a data-nav href="/trades">Trading monitor ↗</a></nav>
 <div class="sub" id="meta">loading…</div>
 <div class="bar" id="tabs"></div>
 <div class="card"><table><thead id="head"></thead><tbody id="body"></tbody></table><div id="empty" class="empty" hidden></div></div>
-<p class="note">4H closed candles on MEXC USDT perpetuals. Rule: 100 EMA crossed the 200 within 20 days, price pulled back to the 20 EMA, then closed above the previous 3 candles' high (mirror for shorts). Stop = last 5 candles' extreme ∓ 0.3 ATR, target 5R. Invalidation: for a signal it is the stop; for an armed setup the would-be stop (a close beyond it means the pullback failed); for a just-crossed token the 200 EMA. Backtest: +0.29R per trade over 4 years on 25 tokens, fees included, with weak years. A screening aid for paper trading, not advice; no orders are placed. The tested rule covered 25 large tokens only.</p>
+<p class="note"><b>Strategy A</b> is the Trend Pullback Swing. 4H closed candles on MEXC USDT perpetuals. Rule: 100 EMA crossed the 200 within 20 days, price pulled back to the 20 EMA, then closed above the previous 3 candles' high (mirror for shorts). Stop = last 5 candles' extreme ∓ 0.3 ATR, target 5R. Invalidation: for a signal it is the stop; for an armed setup the would-be stop (a close beyond it means the pullback failed); for a just-crossed token the 200 EMA. Retest: about +0.30R per trade on the 25 documented tokens since Sept 2022 at the paper bot's costs, but about 0R on other tokens in the same period, and those 25 were probably picked with hindsight. A screening aid for paper trading, not advice; no orders are placed.</p>
 </main>
 <script>
 const q=new URLSearchParams(location.search), tok=q.get('token');
@@ -72,7 +72,7 @@ async function load(){
   if(data.rows.length||data.updated)render();
  }catch(e){document.getElementById('meta').textContent=String(e.message||e)}
 }
-if(tok){document.getElementById('goday').href='/daytrade?token='+encodeURIComponent(tok);document.getElementById('gosd').href='/screener-d?token='+encodeURIComponent(tok);document.getElementById('goab').href='/ab?token='+encodeURIComponent(tok);document.getElementById('gotr').href='/trades?token='+encodeURIComponent(tok);}
+if(tok)document.querySelectorAll('[data-nav]').forEach(a=>a.href=a.getAttribute('href')+'?token='+encodeURIComponent(tok));
 load();setInterval(load,60000);
 </script>
 </body>

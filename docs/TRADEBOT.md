@@ -30,7 +30,7 @@ State lives in `state/tradebot/` (`state.json`, `trades.csv`, `events.log`), saf
 Per trade 0.20%; daily realized loss stops new entries at 1.0% of day-start equity; at most 6 open or pending trades, one per coin across both strategies; summed open risk at most 1.5% of equity; position notional at most 3x equity and total gross at most 4x (this shrinks size, never the stop); drawdown of 15R from the cumulative-R peak halts new entries until `resume` (the strategy notes say to re-evaluate there). All overridable in `tradebot.yaml`.
 
 ## Railway worker and the dashboard page
-Two services from the same repo (crossboard stays as it is):
+Two services from the same repo:
 1. **tradebot worker** (new service): Settings, set **Config file path** to `deploy/tradebot/railway.json` (start command `python -m cryptp.tradebot run --serve`, health check `/healthz`); root directory stays the repo root. Add a **Volume** mounted at `/data` and set variables `TRADEBOT_STATE_DIR=/data/tradebot`, `TRADEBOT_TOKEN=<a long random string>`. Without the volume the paper log is lost on every redeploy. Generate a domain (or use private networking). The worker serves `/healthz`, `/api/trades` and the live monitor page (below), all read-only; the token is required when set.
 2. **crossboard** (existing, screeners only): optionally add `TRADEBOT_URL=https://<worker domain>` and the same `TRADEBOT_TOKEN`; its "Trading monitor" tab (`/trades`) then redirects to the worker's page below. The worker page is the one place for trades, PnL, Brainer, Newscaster, Financer and the risk limits.
 Equity and R are simulated, nothing is sent to an exchange in this mode. The worker also writes `paper_ledger.jsonl` (set `CRYPTP_LEDGER=/data/paper_ledger.jsonl`) for the analyst.
