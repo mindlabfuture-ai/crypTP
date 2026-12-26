@@ -84,3 +84,37 @@ The frozen rules say stage 2 runs only if stage 1 survives. It did not. On 2026-
 - Rules, coin list, costs and all pass criteria stay exactly as frozen. One run.
 - Because stage 1 failed, a stage 2 pass would be conflicting evidence, not a confirmation: it would allow a forward paper test only.
 - This uses up the 273 coins for Grade 1. They cannot serve as unseen data for a later version.
+
+---
+# RESULT, stage 2 (single run under the override, 2026-12-26; rules unchanged)
+
+Status: **INCONCLUSIVE, no pass.** 148 trades, two short of the 150 minimum; six other criteria also failed. All 273 coins loaded with no missing
+files, 93 produced trades. Separate code recomputed all 148 outcomes, both conditions and the volume filter: 0 mismatches.
+
+| 273 new coins, after costs | Trades | Win % | Avg R | SE | PF | Net (1% risk) | Max DD |
+|---|---|---|---|---|---|---|---|
+| **v2** | 148 | 33.8 | -0.041 | 0.117 | 0.94 | -7.3% | -17.8% |
+| v1 | 808 | 31.3 | -0.116 | 0.049 | 0.84 | -63.8% | -72.6% |
+| Strong move only | 285 | 31.6 | -0.107 | 0.083 | 0.85 | -28.4% | -36.9% |
+| Order block only | 333 | 32.1 | -0.098 | 0.077 | 0.86 | -30.1% | -39.6% |
+| v2, zero costs | 149 | 36.2 | +0.078 | 0.118 | 1.12 | +10.7% | -16.6% |
+
+| Criterion | Result |
+|---|---|
+| >= 150 trades | **FAIL** (148) |
+| Bootstrap 99% > 0 | **FAIL** (5-95%: -0.242 to +0.139) |
+| PF >= 1.15 | **FAIL** (0.94) |
+| Max DD < 25% | pass (-17.8%) |
+| Both halves > 0 | **FAIL** (-0.150 / -0.001) |
+| Longs and shorts > 0 | **FAIL** (-0.235 / +0.251) |
+| Without top five coins > 0 | **FAIL** (-0.147) |
+| Beats random-entry p95 | **FAIL** (-0.041 vs +0.230; random median +0.033) |
+| Beats v1 | pass (-0.041 vs -0.116) |
+| Prefix test | pass |
+
+Reading:
+- Close to break-even before costs and slightly negative after them. The sample is too small to separate that from a small gain or loss.
+- The gain over v1 (0.075R) is well inside the noise and has the opposite sign to stage 1, where v2 was 0.157R worse than v1.
+- Shorts: +0.251R (59 trades, SE 0.195) here against -0.430R (152 trades) in stage 1. That is not a lead.
+- v1 lost on these unseen coins too, at almost the same rate as before (-0.116R vs -0.125R).
+- Grade 1 is closed. These coins are now used, so there is no unseen Binance spot history of this kind left for a v3.
