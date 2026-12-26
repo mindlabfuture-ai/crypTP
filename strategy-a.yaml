@@ -1,13 +1,15 @@
-# Strategy A paper instance: Trend Pullback Swing only, aggressive, fixed 5 USDT per trade, at most 25 new entries per UTC day.
+# Strategy A paper instance: Trend Pullback Swing only, the ORIGINAL rule on the 25 documented coins, fixed 5 USDT per trade, at most 25 new entries per UTC day.
+# Changed 2026-12-26 from looser 'aggressive' settings on the top 150 coins, which failed the retest (docs/STRATEGY_A_RETEST_PREREG.md). Trades closed before then
+# (and trades still open from then, which keep their old stop and target) belong to the old settings: judge the new ones separately.
 # Own state, equity and ledger (nothing shared with the main TRADER). Paper only: no live section, no BRAINER review.
-title: "Strategy A paper trading (aggressive)"
+title: "Strategy A paper trading (original rule, 25 coins)"
 scorecard: true
 equity: 100                  # own paper account (USDT), independent of the main TRADER
 state_dir: state/strategy-a  # on Railway TRADEBOT_STATE_DIR points this at the instance's own volume
 ledger_in_state: true
 orchestrator_allowed: false  # no BRAINER downsizing or skipping
-symbols: auto
-universe: {top: 150, min_volume_usd: 2000000, refresh_minutes: 60}
+# The 25 coins of the documented backtest (same list as cryptp.candd.SYMBOLS; a test checks it). On other coins the rule made about 0R after 2022-09.
+symbols: [ETH, NEAR, BEAT, GRASS, WLD, SUI, SEI, SOL, BTC, BNB, XRP, DOGE, AVAX, LINK, ADA, DOT, ARB, OP, INJ, APT, TRX, LTC, ATOM, TIA, HBAR]
 risk:
   max_trades_per_day: 25     # hard limit
   fixed_notional_usd: 5.0    # hard limit: every position is exactly 5 USDT of notional
@@ -19,10 +21,10 @@ risk:
   max_drawdown_r: 40         # the backtest's own peak-to-trough was about 94R, so the main bot's 15R halt would fire early
 swing:
   enabled: true
-  rr: 3.0                    # backtested rule uses 5R; a nearer target fills more often
-  cross_window: 240          # 100/200 cross within 40 days instead of 20
-  pullback_bars: 12          # pullback to the 20 EMA within 12 candles instead of 8
-  pullback_tol_atr: 0.5      # within 0.5 ATR of the 20 EMA instead of 0.25
-  breakout_bars: 2           # close above the high of the previous 2 candles instead of 3
-  min_risk_pct: 0.15
+  rr: 5.0                    # these are the documented rule's values (the code defaults), written out so a default change cannot alter this instance
+  cross_window: 120          # 4H 100/200 cross within 20 days
+  pullback_bars: 8
+  pullback_tol_atr: 0.25
+  breakout_bars: 3
+  min_risk_pct: 0.2
 ladder: {enabled: false}
